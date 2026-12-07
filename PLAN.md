@@ -2,7 +2,7 @@
 
 ## Goal and scope
 
-Build a small keyboard-driven TUI for browsing Peon Ping sound packs, finding sounds, installing or removing packs, and choosing a default pack. This repository has no application code yet, so the project will start from scratch.
+Build a small keyboard-driven TUI for browsing Peon Ping sound packs, finding sounds, installing or removing packs, and choosing a default pack.
 
 **Terminology:** Peon Ping installs and activates *packs*, not individual sound files. The TUI will list sounds within a selected pack, but Install, Uninstall, and Set active operate on the whole pack. Per-sound enable/disable is a possible later feature, not part of this MVP.
 
@@ -32,13 +32,15 @@ tests/{test_catalog.py,test_local.py,test_peon_cli.py,test_app.py}
 README.md
 ```
 
-## Implementation sequence
+## Implementation progress
 
-1. **Scaffold and preflight:** Set up the installable CLI (`peonping-manager`), Textual dependency, test tooling, and a friendly startup error when `peon` or its data directory is unavailable. Establish discovery/config-scope fixtures before implementing mutations.
-2. **Inventory:** Implement registry fetch/cache, installed-pack and active/default detection, manifest sound listing, and catalog merge. Cover custom packs, missing metadata, offline mode, and partial packs.
-3. **Browse:** Build the list/detail screen with keyboard navigation, pack search/status/language filters, and per-pack sound/category search. Fetch remote manifests only when their detail view needs them.
-4. **Manage:** Add install, uninstall, and set-default actions through the CLI adapter with confirmations, background progress, state refresh, and actionable error messages.
-5. **Validate and document:** Add mocked CLI/network tests plus a manual smoke test against an isolated Peon Ping directory; document installation, keys, offline behavior, and the difference between default pack and actual playback selection.
+- [x] **Scaffold and preflight:** Installable `peonping-manager` CLI, Textual dependency, startup checks, and discovery/config-scope tests.
+- [x] **Initial inventory:** Registry fetch and offline cache, local pack and default detection, local manifest sound listing, catalog merge, and partial/draft markers. Tests cover custom packs, malformed manifests, offline cache, and missing sound files.
+- [ ] **Browse:** The read-only list/detail screen, keyboard navigation, pack text search, background refresh, and local sound listing are implemented. Still needed: installed-only and language filters, sound/category search, on-demand remote manifests and preview fallback, and additional detail metadata.
+- [ ] **Manage:** Add install, uninstall, and set-default actions through the CLI adapter with confirmations, background progress, state refresh, and actionable error messages.
+- [ ] **Validate and document:** Initial inventory and Textual browser tests and basic README instructions exist. Still needed: mocked CLI tests and broader network coverage, a manual smoke test against an isolated Peon Ping directory, and documentation for the management actions.
+
+The current application is **read-only**. The notice about playback overrides is preliminary and needs verification against Peon Ping's full rotation, session, path, and IDE binding behavior.
 
 ## Acceptance criteria
 
