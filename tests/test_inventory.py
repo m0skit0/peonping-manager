@@ -1,0 +1,83 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from peonping_manager.catalog import load_registry, merge, parse_registry
+from peonping_manager.local import discover, inventory
+
+
+class InventoryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.data = self.root / "peon"
+        (self.data / "packs/custom/sounds").mkdir(parents=True)
+        (self.data / "packs/custom/sounds/a.wav").write_bytes(b"audio")
+        (self.data / "packs/custom/openpeon.json").write_text(json.dumps({
+            "display_name": "Custom", "categories": {"task.complete": {
+                "sounds": [{"file": "sounds/a.wav", "label": "Done"},
+                           {"file": "sounds/missing.wav"}]}}}))
+        (self.data / "config.json").write_text('{"default_pack":"custom"}')
+
+    def test_discovery_and_project_config(self):
+        cwd = self.root / "project"
+        config = cwd / ".claude/hooks/peon-ping/config.json"
+        config.parent.mkdir(parents=True)
+        config.write_text("{}")
+        data, selected, _ = discover(self.data, cwd=cwd, env={}, executable="/usr/bin/peon")
+        self.assertEqual(data, self.data)
+        self.assertEqual(selected, config)
+
+    def test_override_must_exist(self):
+        with self.assertRaisesRegex(ValueError, "No packs directory"):
+            discover(self.root / "missing", env={}, executable="/usr/bin/peon")
+
+    def test_discovery_respects_symlink_and_environment(self):
+        launcher = self.root / "bin/peon"
+        launcher.parent.mkdir()
+        script = self.data / "peon.sh"
+        script.touch()
+        launcher.symlink_to(script)
+        data, config, _ = discover(cwd=self.root, env={"HOME": str(self.root)}, executable=str(launcher))
+        self.assertEqual(data, self.data)
+        self.assertEqual(config, self.data / "config.json")
+
+    def test_inventory_and_merge(self):
+        packs, _, warnings = inventory(self.data, self.data / "config.json")
+        self.assertFalse(warnings)
+        self.assertTrue(packs["custom"].default)
+        self.assertTrue(packs["custom"].partial)
+        self.assertEqual(packs["custom"].sounds[0].label, "Done")
+        merged = merge([{"name": "other", "display_name": "Other", "sound_count": 5}], packs)
+        self.assertEqual([p.name for p in merged], ["custom", "other"])
+        self.assertFalse(merged[1].installed)
+
+    def test_invalid_manifest_does_not_hide_other_packs(self):
+        bad = self.data / "packs/broken"
+        bad.mkdir()
+        (bad / "openpeon.json").write_text("{")
+        packs, _, warnings = inventory(self.data, self.data / "config.json")
+        self.assertIn("custom", packs)
+        self.assertTrue(warnings)
+
+    def test_registry_cache_offline(self):
+        cache = self.root / "cache/registry.json"
+        cache.parent.mkdir()
+        cache.write_text('{"packs":[{"name":"cached"}]}')
+        with patch("peonping_manager.catalog.urlopen"):
+            def offline(*args, **kwargs):
+                raise OSError("offline")
+            packs, status = load_registry(cache, opener=offline)
+        self.assertEqual(packs[0]["name"], "cached")
+        self.assertIn("cached", status)
+
+    def test_registry_rejects_bad_names(self):
+        packs = parse_registry(b'{"packs":[{"name":"../bad"},{"name":"ok"},{"name":".."}]}')
+        self.assertEqual([p["name"] for p in packs], ["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()

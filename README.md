@@ -1,0 +1,26 @@
+# Peon Ping Manager
+
+A work-in-progress terminal interface for Peon Ping. The initial implementation is a **read-only pack browser**: it loads the registry and installed packs, filters packs, and shows locally installed sounds. Pack installation, removal, activation, remote sound details, and additional filters are planned but not implemented yet.
+
+## Requirements and running
+
+Python 3.11+ and an existing `peon` installation are required.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -e .
+peonping-manager
+```
+
+Use `peonping-manager --peon-dir /path/to/peon-ping` to select an existing data directory. The working directory determines whether Peon Ping's project-local config is used. The effective config path is displayed in the UI.
+
+Use `/` to focus the pack filter, arrow keys to navigate, `r` to refresh, and `q` to quit. The registry is cached under `$XDG_CACHE_HOME/peonping-manager` (or `~/.cache/peonping-manager`) for offline use. The default pack is not necessarily the pack used for every sound: Peon Ping's rotation and bindings can override it.
+
+## Tests
+
+```sh
+PYTHONPATH=src python -m unittest discover -s tests
+```
+
+See [PLAN.md](PLAN.md) for the full implementation plan.
