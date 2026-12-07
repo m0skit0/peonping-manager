@@ -7,6 +7,7 @@ from pathlib import Path
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
+from textual.command import CommandInput, CommandPalette
 from textual.containers import Horizontal, Vertical
 from textual.coordinate import Coordinate
 from textual.events import Click, Key
@@ -157,6 +158,23 @@ class ConfirmInstallAndActivate(ModalScreen[bool]):
         self.query_one("#install-confirm", Button).focus()
 
 
+class CommandMenu(CommandPalette):
+    """The standard command palette, without its search field."""
+
+    AUTO_FOCUS = None
+    CSS = """
+    CommandMenu #--input { display: none; }
+    """
+    BINDINGS = [Binding("enter", "select_menu_command", "Select", show=False)]
+
+    def on_mount(self) -> None:
+        self.query_one(CommandInput).disabled = True
+        self.set_focus(None)
+
+    def action_select_menu_command(self) -> None:
+        self._select_or_command()
+
+
 class PeonPingApp(App):
     TITLE = "Peon Ping Manager"
     BINDINGS = [
@@ -190,6 +208,18 @@ class PeonPingApp(App):
         self.current_operation = None
         self.registry = []
         self.cwd = Path.cwd()
+
+    def get_system_commands(self, screen):
+        for command in super().get_system_commands(screen):
+            if command.title in ("Maximize", "Maximize current widget", "Save screenshot",
+                                 "Show keys and help panel", "Hide keys and help panel"):
+                continue
+            if command.title == "Quit the application":
+                command = command._replace(callback=self.action_confirm_quit)
+            yield command
+
+    def action_show_help_panel(self) -> None:
+        """Do not open Textual's built-in help panel."""
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -313,6 +343,10 @@ class PeonPingApp(App):
 
     def action_confirm_quit(self) -> None:
         self.push_screen(ConfirmQuit(self.busy), lambda confirmed: self.exit() if confirmed else None)
+
+    def action_command_palette(self) -> None:
+        if self.use_command_palette and not CommandPalette.is_open(self):
+            self.push_screen(CommandMenu(id="--command-palette"))
 
     def _selected_pack(self):
         table = self.query_one("#packs", DataTable)

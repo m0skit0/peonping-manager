@@ -16,6 +16,51 @@ except ImportError:
 
 @unittest.skipIf(PeonPingApp is None, "Textual is not installed")
 class AppTests(unittest.IsolatedAsyncioTestCase):
+    async def test_command_menu_has_no_search_field(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")):
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.press("ctrl+p")
+                    await pilot.pause()
+                    self.assertFalse(app.screen.query_one("#--input").display)
+                    self.assertTrue(app.screen.query_one(Input).disabled)
+                    self.assertTrue(app.screen.query("CommandList"))
+                    await pilot.press("down", "enter")
+                    await pilot.pause()
+                    self.assertTrue(app.screen.query("#quit-confirm"))
+
+    async def test_unwanted_system_commands_are_hidden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")):
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    app.query_one("#packs", DataTable).focus()
+                    commands = list(app.get_system_commands(app.screen))
+                    titles = [command.title for command in commands]
+                    self.assertNotIn("Maximize", titles)
+                    self.assertNotIn("Maximize current widget", titles)
+                    self.assertNotIn("Save screenshot", titles)
+                    self.assertNotIn("Show keys and help panel", titles)
+                    self.assertNotIn("Hide keys and help panel", titles)
+                    app.action_show_help_panel()
+                    await pilot.pause()
+                    self.assertFalse(app.query("HelpPanel"))
+                    quit_command = next(command for command in commands if command.title == "Quit the application")
+                    quit_command.callback()
+                    await pilot.pause()
+                    self.assertEqual(len(app.screen_stack), 2)
+
     async def test_ctrl_q_confirms_before_quitting(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
