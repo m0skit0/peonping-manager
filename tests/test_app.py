@@ -30,6 +30,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     table = app.query_one("#packs", DataTable)
                     self.assertEqual(table.row_count, 1)
                     self.assertEqual(table.get_cell_at((0, 0)).style, "green")
+                    self.assertIn("active", table.get_cell_at((0, 3)).plain)
                     app.query_one("#search", Input).value = "not found"
                     await pilot.pause()
                     self.assertEqual(table.row_count, 0)
@@ -101,3 +102,79 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     app.query_one("#search", Input).value = "spanish"
                     await pilot.pause()
                     self.assertEqual(table.row_count, 0)
+
+    async def test_uninstall_requires_confirmation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            for name in ("base", "other"):
+                directory = data / "packs" / name
+                directory.mkdir(parents=True)
+                (directory / "openpeon.json").write_text('{"categories": {}}')
+            config = data / "config.json"
+            config.write_text('{"default_pack":"base"}')
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")), \
+                 patch("peonping_manager.app.manage_pack", return_value="Uninstalled other.") as manage:
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    table = app.query_one("#packs", DataTable)
+                    table.focus()
+                    table.move_cursor(row=1)
+                    await pilot.press("u")
+                    await pilot.pause()
+                    self.assertEqual(len(app.screen_stack), 2)
+                    await pilot.press("right")
+                    self.assertTrue(app.screen.query_one("#confirm").has_focus)
+                    await pilot.press("left")
+                    self.assertTrue(app.screen.query_one("#cancel").has_focus)
+                    await pilot.press("down")
+                    self.assertTrue(app.screen.query_one("#confirm").has_focus)
+                    await pilot.press("up")
+                    self.assertTrue(app.screen.query_one("#cancel").has_focus)
+                    await pilot.press("escape")
+                    await pilot.pause()
+                    manage.assert_not_called()
+                    await pilot.press("u")
+                    await pilot.pause()
+                    await pilot.click("#confirm")
+                    await app.workers.wait_for_complete()
+                    manage.assert_called_once()
+                    self.assertTrue(manage.call_args.kwargs["confirmed"])
+
+    async def test_selection_is_preserved_after_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            registry = [{"name": f"pack{i:02d}"} for i in range(50)]
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+
+            def install(action, name, **kwargs):
+                directory = data / "packs" / name
+                directory.mkdir()
+                (directory / "openpeon.json").write_text('{"categories": {}}')
+                return f"Installed {name}."
+
+            with patch("peonping_manager.app.load_registry", return_value=(registry, "ok")), \
+                 patch("peonping_manager.app.manage_pack", side_effect=install):
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    table = app.query_one("#packs", DataTable)
+                    table.focus()
+                    table.move_cursor(row=25)
+                    await pilot.pause()
+                    table.scroll_to(y=20, animate=False, force=True)
+                    await pilot.pause()
+                    scroll_y = table.scroll_y
+                    with patch.object(table, "clear", wraps=table.clear) as clear:
+                        await pilot.press("i")
+                        await app.workers.wait_for_complete()
+                        await pilot.pause()
+                        clear.assert_not_called()
+                    self.assertEqual(table.cursor_row, 25)
+                    self.assertEqual(table.scroll_y, scroll_y)
+                    self.assertEqual(table.get_cell_at((table.cursor_row, 0)).plain, "pack25")
+                    self.assertIn("installed", table.get_cell_at((table.cursor_row, 3)).plain)

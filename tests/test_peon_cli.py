@@ -1,0 +1,81 @@
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from peonping_manager.peon_cli import manage_pack
+
+
+class ManageTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.data = Path(self.tmp.name)
+        (self.data / "packs").mkdir()
+        self.config = self.data / "config.json"
+        self.config.write_text('{"default_pack":"base"}')
+        self.make_pack("base")
+        self.args = dict(data=self.data, config=self.config, executable="/usr/bin/peon",
+                         cwd=self.data, registry_names={"new"})
+
+    def make_pack(self, name, missing=False):
+        root = self.data / "packs" / name
+        root.mkdir()
+        (root / "sounds").mkdir()
+        (root / "openpeon.json").write_text(json.dumps({
+            "categories": {"task.complete": {"sounds": [{"file": "sounds/a.wav"}]}}}))
+        if not missing:
+            (root / "sounds/a.wav").write_bytes(b"audio")
+
+    def test_install_verifies_success_and_arguments(self):
+        def run(*args, **kwargs):
+            self.make_pack("new")
+            self.assertEqual(args[0], ["/usr/bin/peon", "packs", "install", "new"])
+            self.assertEqual(kwargs["env"]["CLAUDE_PEON_DIR"], str(self.data))
+            return subprocess.CompletedProcess(args[0], 0, "", "")
+        with patch("peonping_manager.peon_cli.subprocess.run", side_effect=run):
+            self.assertEqual(manage_pack("install", "new", **self.args), "Installed new.")
+
+    def test_partial_download_is_not_success(self):
+        def run(*args, **kwargs):
+            self.make_pack("new", missing=True)
+            return subprocess.CompletedProcess(args[0], 0, "", "")
+        with patch("peonping_manager.peon_cli.subprocess.run", side_effect=run):
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                manage_pack("install", "new", **self.args)
+
+    def test_remove_requires_confirmation_and_protects_default(self):
+        self.make_pack("other")
+        with patch("peonping_manager.peon_cli.subprocess.run") as run:
+            with self.assertRaisesRegex(ValueError, "confirmation"):
+                manage_pack("remove", "other", **self.args)
+            with self.assertRaisesRegex(ValueError, "active/default"):
+                manage_pack("remove", "base", confirmed=True, **self.args)
+            run.assert_not_called()
+
+    def test_removal_passes_confirmation_after_user_agrees(self):
+        self.make_pack("other")
+        def run(*args, **kwargs):
+            import shutil
+            self.assertEqual(kwargs["input"], "y\n")
+            shutil.rmtree(self.data / "packs/other")
+            return subprocess.CompletedProcess(args[0], 0, "", "")
+        with patch("peonping_manager.peon_cli.subprocess.run", side_effect=run):
+            self.assertEqual(manage_pack("remove", "other", confirmed=True, **self.args),
+                             "Uninstalled other.")
+
+    def test_failed_or_cancelled_removal_is_not_success(self):
+        self.make_pack("other")
+        with patch("peonping_manager.peon_cli.subprocess.run",
+                   return_value=subprocess.CompletedProcess([], 0, "Cancelled.", "")):
+            with self.assertRaisesRegex(ValueError, "not completed"):
+                manage_pack("remove", "other", confirmed=True, **self.args)
+
+    def test_untrusted_or_unknown_pack_rejected(self):
+        with patch("peonping_manager.peon_cli.subprocess.run") as run:
+            for name in ("../bad", "--all", "unknown"):
+                with self.assertRaises(ValueError):
+                    manage_pack("install", name, **self.args)
+            run.assert_not_called()

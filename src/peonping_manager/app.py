@@ -8,11 +8,13 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.events import Key
-from textual.widgets import DataTable, Footer, Header, Input, Select, Static
+from textual.screen import ModalScreen
+from textual.widgets import Button, DataTable, Footer, Header, Input, Select, Static
 from textual import work
 
 from .catalog import load_registry, merge
 from .local import inventory
+from .peon_cli import manage_pack
 
 
 class PackSearch(Input):
@@ -25,11 +27,50 @@ class PackSearch(Input):
             event.prevent_default()
 
 
+class ConfirmRemoval(ModalScreen[bool]):
+    CSS = """
+    ConfirmRemoval { align: center middle; }
+    #confirm-box { width: 60; height: auto; padding: 1 2; background: $surface; border: solid $primary; }
+    #confirm-buttons { height: 3; }
+    """
+    BINDINGS = [
+        Binding("escape", "cancel", "Cancel"),
+        Binding("left,up", "focus_cancel", "Cancel button", show=False),
+        Binding("right,down", "focus_confirm", "Uninstall button", show=False),
+    ]
+
+    def __init__(self, name: str):
+        super().__init__()
+        self.pack_name = name
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="confirm-box"):
+            yield Static(f"Uninstall {self.pack_name}? This removes its files and may remove it from rotation.",
+                         markup=False)
+            with Horizontal(id="confirm-buttons"):
+                yield Button("Cancel", id="cancel", variant="default")
+                yield Button("Uninstall", id="confirm", variant="error")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "confirm")
+
+    def action_cancel(self) -> None:
+        self.dismiss(False)
+
+    def action_focus_cancel(self) -> None:
+        self.query_one("#cancel", Button).focus()
+
+    def action_focus_confirm(self) -> None:
+        self.query_one("#confirm", Button).focus()
+
+
 class PeonPingApp(App):
     TITLE = "Peon Ping Manager"
     BINDINGS = [
         Binding("/", "search", "Search"),
         Binding("r", "refresh_inventory", "Refresh"),
+        Binding("i", "install_pack", "Install"),
+        Binding("u", "uninstall_pack", "Uninstall"),
         Binding("q", "quit", "Quit"),
     ]
     CSS = """
@@ -50,6 +91,9 @@ class PeonPingApp(App):
         self.executable = executable
         self.packs = []
         self.config = {}
+        self.busy = False
+        self.registry = []
+        self.cwd = Path.cwd()
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -72,12 +116,14 @@ class PeonPingApp(App):
 
     @work(thread=True, exclusive=True, group="inventory")
     def action_refresh_inventory(self) -> None:
+        if self.busy:
+            return
         self.call_from_thread(self._set_status, "Loading registry and local packs…")
         try:
             local, config, warnings = inventory(self.data, self.config_path)
             cache_root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
             registry, status = load_registry(cache_root / "peonping-manager/registry.json")
-            self.call_from_thread(self._apply_inventory, merge(registry, local), config,
+            self.call_from_thread(self._apply_inventory, merge(registry, local), config, registry,
                                   "; ".join([status, *warnings]))
         except (OSError, ValueError) as exc:
             self.call_from_thread(self._set_status, f"Inventory error: {exc}")
@@ -85,38 +131,51 @@ class PeonPingApp(App):
     def _set_status(self, message: str) -> None:
         self.query_one("#status", Static).update(f"{message}\nConfig: {self.config_path}")
 
-    def _apply_inventory(self, packs, config, status: str) -> None:
+    def _apply_inventory(self, packs, config, registry, status: str) -> None:
         self.packs = packs
         self.config = config
+        self.registry = registry
         self._set_status(status)
         self._render_packs()
 
     def _render_packs(self) -> None:
+        table = self.query_one("#packs", DataTable)
+        scroll_y = table.scroll_y
+        selected = (table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
+                    if table.row_count else None)
+        table.clear()
+        visible = []
+        for pack in self.packs:
+            if not self._matches_filters(pack):
+                continue
+            table.add_row(*self._pack_cells(pack), key=pack.name)
+            visible.append(pack.name)
+        if selected in visible:
+            table.move_cursor(row=visible.index(selected))
+            table.call_after_refresh(table.scroll_to, y=scroll_y, animate=False, force=True)
+        self.query_one("#detail-text", Static).update("Select a pack to view details.")
+
+    def _matches_filters(self, pack) -> bool:
         query = self.query_one("#search", Input).value.casefold().strip()
         language = self.query_one("#language", Input).value.casefold().strip()
         status = self.query_one("#pack-status", Select).value
-        table = self.query_one("#packs", DataTable)
-        table.clear()
-        for pack in self.packs:
-            text = " ".join((pack.name, pack.display_name, pack.description, *pack.tags)).casefold()
-            if query not in text:
-                continue
-            languages = [value.strip().casefold() for value in pack.language.split(",")]
-            if language and not any(value == language or value.startswith(language + "-")
-                                    for value in languages):
-                continue
-            if status == "installed" and not pack.installed:
-                continue
-            if status == "available" and pack.installed:
-                continue
-            flags = [label for label, value in (
-                ("default", pack.default), ("installed", pack.installed),
-                ("partial", pack.partial), ("draft", pack.draft)) if value]
-            style = "green" if pack.installed else "cyan"
-            table.add_row(Text(pack.name, style=style), pack.language or "-",
-                          str(pack.sound_count or "-"),
-                          Text(", ".join(flags) or "available", style=style), key=pack.name)
-        self.query_one("#detail-text", Static).update("Select a pack to view details.")
+        text = " ".join((pack.name, pack.display_name, pack.description, *pack.tags)).casefold()
+        languages = [value.strip().casefold() for value in pack.language.split(",")]
+        return (query in text
+                and (not language or any(value == language or value.startswith(language + "-")
+                                         for value in languages))
+                and (status != "installed" or pack.installed)
+                and (status != "available" or not pack.installed))
+
+    @staticmethod
+    def _pack_cells(pack):
+        flags = [label for label, value in (
+            ("active", pack.default), ("installed", pack.installed),
+            ("partial", pack.partial), ("draft", pack.draft)) if value]
+        style = "green" if pack.installed else "cyan"
+        return (Text(pack.name, style=style), pack.language or "-",
+                str(pack.sound_count if pack.sound_count is not None else "-"),
+                Text(", ".join(flags) or "available", style=style))
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id in ("search", "language"):
@@ -130,6 +189,9 @@ class PeonPingApp(App):
         pack = next((p for p in self.packs if p.name == str(event.row_key.value)), None)
         if not pack:
             return
+        self._show_pack_details(pack)
+
+    def _show_pack_details(self, pack) -> None:
         lines = [pack.display_name, pack.name, "", pack.description or "No description available."]
         if pack.installed:
             lines.extend(["", "Sounds:"])
@@ -143,3 +205,81 @@ class PeonPingApp(App):
 
     def action_search(self) -> None:
         self.query_one("#search", Input).focus()
+
+    def _selected_pack(self):
+        table = self.query_one("#packs", DataTable)
+        if not table.row_count:
+            self._set_status("No pack selected.")
+            return None
+        name = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
+        return next((pack for pack in self.packs if pack.name == name), None)
+
+    def action_install_pack(self) -> None:
+        if self.busy:
+            self._set_status("Another pack operation is in progress.")
+            return
+        pack = self._selected_pack()
+        if pack:
+            if pack.installed:
+                self._set_status(f"{pack.name} is already installed.")
+            else:
+                self._start_operation("install", pack.name)
+
+    def action_uninstall_pack(self) -> None:
+        if self.busy:
+            self._set_status("Another pack operation is in progress.")
+            return
+        pack = self._selected_pack()
+        if not pack:
+            return
+        if not pack.installed:
+            self._set_status(f"{pack.name} is not installed.")
+        elif pack.default:
+            self._set_status("Cannot uninstall the active/default pack. Switch packs first.")
+        else:
+            self.push_screen(ConfirmRemoval(pack.name),
+                             lambda confirmed: self._start_operation("remove", pack.name)
+                             if confirmed else self._set_status("Uninstall cancelled."))
+
+    def _start_operation(self, action: str, name: str) -> None:
+        if self.busy:
+            return
+        self.busy = True
+        self._set_status(f"{'Installing' if action == 'install' else 'Uninstalling'} {name}…")
+        self._run_operation(action, name, {item["name"] for item in self.registry})
+
+    @work(thread=True, group="operations")
+    def _run_operation(self, action: str, name: str, registry_names: set[str]) -> None:
+        try:
+            message = manage_pack(action, name, data=self.data, config=self.config_path,
+                                  executable=self.executable, cwd=self.cwd,
+                                  registry_names=registry_names, confirmed=action == "remove")
+        except (OSError, ValueError) as exc:
+            message = str(exc)
+        try:
+            local, config, warnings = inventory(self.data, self.config_path)
+            self.call_from_thread(self._finish_operation, name, merge(self.registry, local), config,
+                                  "; ".join([message, *warnings]))
+        except (OSError, ValueError) as exc:
+            self.call_from_thread(self._finish_operation, name, None, None,
+                                  f"{message} Could not refresh inventory: {exc}")
+
+    def _finish_operation(self, name: str, packs, config, message: str) -> None:
+        self.busy = False
+        if packs is not None:
+            self.packs, self.config = packs, config
+            table = self.query_one("#packs", DataTable)
+            pack = next((p for p in packs if p.name == name), None)
+            visible = any(key.value == name for key in table.rows)
+            matches = pack is not None and self._matches_filters(pack)
+            if visible and not matches:
+                table.remove_row(name)
+            elif visible:
+                for column, value in zip(table.columns, self._pack_cells(pack)):
+                    table.update_cell(name, column, value)
+            elif matches:
+                table.add_row(*self._pack_cells(pack), key=name)
+            selected = self._selected_pack() if table.row_count else None
+            if selected and selected.name == name:
+                self._show_pack_details(selected)
+        self._set_status(message)
