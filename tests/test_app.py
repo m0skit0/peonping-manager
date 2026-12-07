@@ -34,7 +34,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     await pilot.pause()
                     self.assertEqual(table.row_count, 0)
 
-    async def test_arrow_keys_focus_list_from_search(self):
+    async def test_navigation_keys_focus_list_from_search(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
             (data / "packs").mkdir()
@@ -46,7 +46,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     await app.workers.wait_for_complete()
                     search = app.query_one("#search", Input)
                     table = app.query_one("#packs", DataTable)
-                    for key in ("up", "down"):
+                    for key in ("up", "down", "enter"):
                         search.focus()
                         await pilot.press(key)
                         self.assertTrue(table.has_focus)

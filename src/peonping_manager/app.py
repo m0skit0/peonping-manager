@@ -19,7 +19,7 @@ class PackSearch(Input):
     """Move from search to the pack list with either vertical arrow."""
 
     def on_key(self, event: Key) -> None:
-        if event.key in ("up", "down"):
+        if event.key in ("up", "down", "enter"):
             self.app.query_one("#packs", DataTable).focus()
             event.stop()
             event.prevent_default()
