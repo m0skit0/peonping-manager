@@ -326,7 +326,9 @@ class PeonPingApp(App):
         elif not pack.installed:
             self._set_status(f"{pack.name} is not installed.")
         elif pack.default:
-            self._set_status("Cannot uninstall the active/default pack. Switch packs first.")
+            message = "Cannot uninstall the active pack. Switch to another active pack first."
+            self._set_status(message)
+            self.notify(message, severity="warning", timeout=8)
         else:
             self.push_screen(ConfirmRemoval(pack.name),
                              lambda confirmed: self._start_operation("remove", pack.name)

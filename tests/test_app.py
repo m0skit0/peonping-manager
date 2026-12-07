@@ -165,6 +165,29 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(manage.call_args.kwargs["confirmed"])
                     notify.assert_called_once_with("Uninstalled other.", timeout=8)
 
+    async def test_active_pack_cannot_be_uninstalled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            directory = data / "packs/active"
+            directory.mkdir(parents=True)
+            (directory / "openpeon.json").write_text('{"categories": {}}')
+            config = data / "config.json"
+            config.write_text('{"default_pack":"active"}')
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")), \
+                 patch("peonping_manager.app.manage_pack") as manage, \
+                 patch.object(app, "notify") as notify:
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    app.query_one("#packs", DataTable).focus()
+                    await pilot.press("u")
+                    self.assertEqual(len(app.screen_stack), 1)
+                    manage.assert_not_called()
+                    notify.assert_called_once_with(
+                        "Cannot uninstall the active pack. Switch to another active pack first.",
+                        severity="warning", timeout=8)
+
     async def test_selection_is_preserved_after_install(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
