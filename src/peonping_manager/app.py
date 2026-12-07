@@ -8,7 +8,8 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.events import Key
+from textual.coordinate import Coordinate
+from textual.events import Click, Key
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Header, Input, Select, Static
 from textual import work
@@ -26,6 +27,22 @@ class PackSearch(Input):
             self.app.query_one("#packs", DataTable).focus()
             event.stop()
             event.prevent_default()
+
+
+class PackTable(DataTable):
+    """Select on a single click; activate only on a double click or Enter."""
+
+    async def _on_click(self, event: Click) -> None:
+        meta = event.style.meta
+        row, column = meta.get("row"), meta.get("column")
+        if (event.chain != 2 and isinstance(row, int) and row >= 0
+                and isinstance(column, int) and column >= 0):
+            self.focus()
+            self.cursor_coordinate = Coordinate(row, column)
+            self._scroll_cursor_into_view(animate=True)
+            event.stop()
+            event.prevent_default()
+            return
 
 
 class ConfirmRemoval(ModalScreen[bool]):
@@ -184,7 +201,7 @@ class PeonPingApp(App):
                           ("Available", "available")], value="all", allow_blank=False,
                          id="pack-status")
         with Horizontal(id="content"):
-            yield DataTable(id="packs", cursor_type="row")
+            yield PackTable(id="packs", cursor_type="row")
             with Vertical(id="details"):
                 yield Static("Select a pack to view details.", id="detail-text", markup=False)
         yield Static("Loading inventory…", id="status", markup=False)

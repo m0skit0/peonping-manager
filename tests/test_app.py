@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 try:
     from peonping_manager.app import PeonPingApp
+    from rich.style import Style
+    from textual.events import Click
     from textual.widgets import DataTable, Input, Select
 except ImportError:
     PeonPingApp = None
@@ -301,6 +303,33 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                         clear.assert_not_called()
                     self.assertNotIn("active", table.get_cell_at((0, 3)).plain)
                     self.assertIn("active", table.get_cell_at((1, 3)).plain)
+
+    async def test_single_click_selects_and_double_click_activates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            for name in ("base", "other"):
+                directory = data / "packs" / name
+                directory.mkdir(parents=True)
+                (directory / "openpeon.json").write_text('{"categories": {}}')
+            config = data / "config.json"
+            config.write_text('{"default_pack":"base"}')
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")), \
+                 patch("peonping_manager.app.manage_pack", return_value="Activated.") as manage:
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    table = app.query_one("#packs", DataTable)
+                    await pilot.click(table, offset=(2, 2))
+                    await pilot.pause()
+                    self.assertEqual(table.cursor_row, 1)
+                    manage.assert_not_called()
+                    table.post_message(Click(table, 2, 2, 0, 0, 1, False, False, False,
+                                             style=Style(meta={"row": 1, "column": 0}), chain=2))
+                    await pilot.pause()
+                    await app.workers.wait_for_complete()
+                    manage.assert_called_once()
+                    self.assertEqual(manage.call_args.args[:2], ("use", "other"))
 
     async def test_available_pack_confirmation_installs_then_activates(self):
         with tempfile.TemporaryDirectory() as tmp:
