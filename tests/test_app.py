@@ -29,6 +29,42 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     await pilot.pause()
                     table = app.query_one("#packs", DataTable)
                     self.assertEqual(table.row_count, 1)
+                    self.assertEqual(table.get_cell_at((0, 0)).style, "green")
                     app.query_one("#search", Input).value = "not found"
                     await pilot.pause()
                     self.assertEqual(table.row_count, 0)
+
+    async def test_arrow_keys_focus_list_from_search(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=([], "offline")):
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    search = app.query_one("#search", Input)
+                    table = app.query_one("#packs", DataTable)
+                    for key in ("up", "down"):
+                        search.focus()
+                        await pilot.press(key)
+                        self.assertTrue(table.has_focus)
+
+    async def test_available_and_installed_use_different_colors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            directory = data / "packs/installed"
+            directory.mkdir(parents=True)
+            (directory / "openpeon.json").write_text('{"categories": {}}')
+            config = data / "config.json"
+            config.write_text("{}")
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            registry = [{"name": "available"}, {"name": "installed"}]
+            with patch("peonping_manager.app.load_registry", return_value=(registry, "ok")):
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    table = app.query_one("#packs", DataTable)
+                    self.assertEqual(table.get_cell_at((0, 0)).style, "cyan")
+                    self.assertEqual(table.get_cell_at((1, 0)).style, "green")

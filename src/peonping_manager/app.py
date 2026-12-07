@@ -3,14 +3,26 @@
 import os
 from pathlib import Path
 
+from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
+from textual.events import Key
 from textual.widgets import DataTable, Footer, Header, Input, Static
 from textual import work
 
 from .catalog import load_registry, merge
 from .local import inventory
+
+
+class PackSearch(Input):
+    """Move from search to the pack list with either vertical arrow."""
+
+    def on_key(self, event: Key) -> None:
+        if event.key in ("up", "down"):
+            self.app.query_one("#packs", DataTable).focus()
+            event.stop()
+            event.prevent_default()
 
 
 class PeonPingApp(App):
@@ -38,7 +50,7 @@ class PeonPingApp(App):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield Input(placeholder="Filter packs by name, description or tag", id="search")
+        yield PackSearch(placeholder="Filter packs by name, description or tag", id="search")
         with Horizontal(id="content"):
             yield DataTable(id="packs", cursor_type="row")
             with Vertical(id="details"):
@@ -82,8 +94,10 @@ class PeonPingApp(App):
             flags = [label for label, value in (
                 ("default", pack.default), ("installed", pack.installed),
                 ("partial", pack.partial), ("draft", pack.draft)) if value]
-            table.add_row(pack.name, pack.language or "-", str(pack.sound_count or "-"),
-                          ", ".join(flags) or "available", key=pack.name)
+            style = "green" if pack.installed else "cyan"
+            table.add_row(Text(pack.name, style=style), pack.language or "-",
+                          str(pack.sound_count or "-"),
+                          Text(", ".join(flags) or "available", style=style), key=pack.name)
         self.query_one("#detail-text", Static).update("Select a pack to view details.")
 
     def on_input_changed(self, event: Input.Changed) -> None:
