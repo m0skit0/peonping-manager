@@ -11,7 +11,7 @@ from .local import inventory, read_json
 def manage_pack(action: str, name: str, *, data: Path, config: Path,
                 executable: str, cwd: Path, registry_names: set[str],
                 confirmed: bool = False) -> str:
-    if action not in ("install", "remove"):
+    if action not in ("install", "remove", "use"):
         raise ValueError("Unsupported pack action.")
     if not SAFE_NAME.fullmatch(name) or name in (".", "..") or name.startswith("-"):
         raise ValueError("Unsafe pack name.")
@@ -21,6 +21,14 @@ def manage_pack(action: str, name: str, *, data: Path, config: Path,
             raise ValueError("This pack is not in the registry.")
         if name in packs:
             raise ValueError("This pack is already installed.")
+    elif action == "use":
+        if name not in packs:
+            raise ValueError("This pack is not installed.")
+        if packs[name].draft:
+            raise ValueError("Cannot activate an unapproved draft pack.")
+        if packs[name].partial:
+            raise ValueError("Cannot activate an incomplete pack.")
+        read_json(config)
     else:
         # Refuse to guess the active pack if either config cannot be read.
         effective = read_json(config)
@@ -56,6 +64,11 @@ def manage_pack(action: str, name: str, *, data: Path, config: Path,
         if pack.partial or not pack.sounds:
             raise ValueError("Installation is incomplete or has no readable sounds. Retry or inspect the pack.")
         return f"Installed {name}."
+    if action == "use":
+        updated = read_json(config)
+        if updated.get("default_pack", updated.get("active_pack", "peon")) != name:
+            raise ValueError("Activation was not confirmed in the effective configuration.")
+        return f"Activated {name} as the default pack."
     if name in packs or (data / "packs" / name).exists():
         raise ValueError("Removal was not completed; the pack directory still exists.")
     return f"Uninstalled {name}."

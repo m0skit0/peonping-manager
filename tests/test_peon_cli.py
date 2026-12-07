@@ -79,3 +79,23 @@ class ManageTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     manage_pack("install", name, **self.args)
             run.assert_not_called()
+
+    def test_activate_uses_cli_and_verifies_config(self):
+        self.make_pack("other")
+        def run(*args, **kwargs):
+            self.assertEqual(args[0], ["/usr/bin/peon", "packs", "use", "other"])
+            self.config.write_text('{"default_pack":"other","volume":0.5}')
+            return subprocess.CompletedProcess(args[0], 0, "", "")
+        with patch("peonping_manager.peon_cli.subprocess.run", side_effect=run):
+            self.assertEqual(manage_pack("use", "other", **self.args),
+                             "Activated other as the default pack.")
+        self.assertEqual(json.loads(self.config.read_text())["volume"], 0.5)
+
+    def test_activate_rejects_missing_and_unverified_result(self):
+        with self.assertRaisesRegex(ValueError, "not installed"):
+            manage_pack("use", "missing", **self.args)
+        self.make_pack("other")
+        with patch("peonping_manager.peon_cli.subprocess.run",
+                   return_value=subprocess.CompletedProcess([], 0, "", "")):
+            with self.assertRaisesRegex(ValueError, "not confirmed"):
+                manage_pack("use", "other", **self.args)

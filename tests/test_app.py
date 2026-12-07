@@ -246,3 +246,88 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                         self.assertIn("installed", table.get_cell_at((1, 3)).plain)
                 finally:
                     release.set()
+
+    async def test_activation_updates_both_markers_without_clearing_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            for name in ("base", "other"):
+                directory = data / "packs" / name
+                directory.mkdir(parents=True)
+                (directory / "openpeon.json").write_text('{"categories": {}}')
+            config = data / "config.json"
+            config.write_text('{"default_pack":"base"}')
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+
+            def activate(action, name, **kwargs):
+                self.assertEqual((action, name), ("use", "other"))
+                config.write_text('{"default_pack":"other"}')
+                return "Activated other as the default pack."
+
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")), \
+                 patch("peonping_manager.app.manage_pack", side_effect=activate):
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    table = app.query_one("#packs", DataTable)
+                    table.focus()
+                    table.move_cursor(row=1)
+                    with patch.object(table, "clear", wraps=table.clear) as clear:
+                        await pilot.press("enter")
+                        await app.workers.wait_for_complete()
+                        await pilot.pause()
+                        clear.assert_not_called()
+                    self.assertNotIn("active", table.get_cell_at((0, 3)).plain)
+                    self.assertIn("active", table.get_cell_at((1, 3)).plain)
+
+    async def test_available_pack_confirmation_installs_then_activates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            calls = []
+
+            def manage(action, name, **kwargs):
+                calls.append(action)
+                if action == "install":
+                    directory = data / "packs" / name
+                    directory.mkdir()
+                    (directory / "openpeon.json").write_text('{"categories": {}}')
+                    return "Installed."
+                config.write_text(json.dumps({"default_pack": name}))
+                return "Activated."
+
+            with patch("peonping_manager.app.load_registry", return_value=([{"name": "new"}], "ok")), \
+                 patch("peonping_manager.app.manage_pack", side_effect=manage):
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    app.query_one("#packs", DataTable).focus()
+                    await pilot.press("enter")
+                    await pilot.press("escape")
+                    self.assertEqual(calls, [])
+                    await pilot.press("enter")
+                    await pilot.press("right", "enter")
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    self.assertEqual(calls, ["install", "use"])
+                    self.assertIn("active", app.query_one("#packs", DataTable).get_cell_at((0, 3)).plain)
+
+    async def test_failed_install_does_not_activate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=([{"name": "new"}], "ok")), \
+                 patch("peonping_manager.app.manage_pack", side_effect=ValueError("incomplete")) as manage:
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    app.query_one("#packs", DataTable).focus()
+                    await pilot.press("a", "right", "enter")
+                    await app.workers.wait_for_complete()
+                    manage.assert_called_once()
+                    self.assertEqual(manage.call_args.args[0], "install")

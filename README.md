@@ -1,6 +1,6 @@
 # Peon Ping Manager
 
-A work-in-progress terminal interface for Peon Ping. Browse and filter registry and installed packs, inspect locally installed sounds, and install or uninstall packs. Activation and remote sound details are not implemented yet.
+A work-in-progress terminal interface for Peon Ping. Browse and filter registry and installed packs, inspect locally installed sounds, and install, uninstall, or activate packs. Remote sound details are not implemented yet.
 
 ## Requirements and running
 
@@ -17,7 +17,9 @@ Use `peonping-manager --peon-dir /path/to/peon-ping` to select an existing data 
 
 Use `/` to focus the pack filter, Tab to reach the language and status filters, arrow keys to navigate, `i` to install, `u` to uninstall, `r` to refresh, and `Ctrl+Q` to quit with confirmation. Uninstall requires confirmation and may remove the pack from Peon Ping's rotation; the active/default pack is protected. Language filtering matches codes such as `en`, including regional variants such as `en-US`; packs without language metadata are excluded while the filter is set. The registry is cached under `$XDG_CACHE_HOME/peonping-manager` (or `~/.cache/peonping-manager`) for offline use. The default pack is not necessarily the pack used for every sound: Peon Ping's rotation and bindings can override it.
 
-You can queue multiple installs and confirmed uninstalls while an operation is running. They run one at a time; rows show `queued` or `running`, and each result is reported. The queue is held in memory, so leave the application open until it finishes.
+Press `a` or Enter on an installed pack to set it as the default (shown as active). For an available pack, confirm to install it first and then activate it; activation is skipped if installation fails. Rotation, session overrides, and bindings can still select a different pack for playback; activation does not change those settings.
+
+You can queue multiple installs, confirmed uninstalls, and activations while an operation is running. They run one at a time; rows show `queued` or `running`, and each result is reported. The queue is held in memory, so leave the application open until it finishes.
 
 ## Tests
 

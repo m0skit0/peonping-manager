@@ -104,6 +104,42 @@ class ConfirmQuit(ModalScreen[bool]):
         self.query_one("#quit-confirm", Button).focus()
 
 
+class ConfirmInstallAndActivate(ModalScreen[bool]):
+    CSS = """
+    ConfirmInstallAndActivate { align: center middle; }
+    #install-box { width: 60; height: auto; padding: 1 2; background: $surface; border: solid $primary; }
+    #install-buttons { height: 3; }
+    """
+    BINDINGS = [
+        Binding("escape", "cancel", "Cancel"),
+        Binding("left,up", "focus_cancel", "Cancel button", show=False),
+        Binding("right,down", "focus_confirm", "Install button", show=False),
+    ]
+
+    def __init__(self, name: str):
+        super().__init__()
+        self.pack_name = name
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="install-box"):
+            yield Static(f"Install {self.pack_name} and set it active?", markup=False)
+            with Horizontal(id="install-buttons"):
+                yield Button("Cancel", id="install-cancel", variant="default")
+                yield Button("Install and activate", id="install-confirm", variant="primary")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "install-confirm")
+
+    def action_cancel(self) -> None:
+        self.dismiss(False)
+
+    def action_focus_cancel(self) -> None:
+        self.query_one("#install-cancel", Button).focus()
+
+    def action_focus_confirm(self) -> None:
+        self.query_one("#install-confirm", Button).focus()
+
+
 class PeonPingApp(App):
     TITLE = "Peon Ping Manager"
     BINDINGS = [
@@ -111,6 +147,7 @@ class PeonPingApp(App):
         Binding("r", "refresh_inventory", "Refresh"),
         Binding("i", "install_pack", "Install"),
         Binding("u", "uninstall_pack", "Uninstall"),
+        Binding("a", "activate_pack", "Activate"),
         Binding("ctrl+q", "confirm_quit", "Quit", priority=True),
     ]
     CSS = """
@@ -151,7 +188,7 @@ class PeonPingApp(App):
             with Vertical(id="details"):
                 yield Static("Select a pack to view details.", id="detail-text", markup=False)
         yield Static("Loading inventory…", id="status", markup=False)
-        yield Static(" / Search   i Install   u Uninstall   r Refresh   Ctrl+Q Quit",
+        yield Static(" / Search   i Install   u Uninstall   a/Enter Activate   r Refresh   Ctrl+Q Quit",
                      id="commands", markup=False)
 
     def on_mount(self) -> None:
@@ -241,6 +278,9 @@ class PeonPingApp(App):
             return
         self._show_pack_details(pack)
 
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        self.action_activate_pack()
+
     def _show_pack_details(self, pack) -> None:
         lines = [pack.display_name, pack.name, "", pack.description or "No description available."]
         if pack.installed:
@@ -292,6 +332,24 @@ class PeonPingApp(App):
                              lambda confirmed: self._start_operation("remove", pack.name)
                              if confirmed else self._set_status("Uninstall cancelled."))
 
+    def action_activate_pack(self) -> None:
+        pack = self._selected_pack()
+        if not pack:
+            return
+        if self._is_pending(pack.name):
+            self._set_status(f"{pack.name} already has a queued or running operation.")
+        elif not pack.installed:
+            if not pack.registry:
+                self._set_status(f"{pack.name} is not available in the registry.")
+                return
+            self.push_screen(ConfirmInstallAndActivate(pack.name),
+                             lambda confirmed: self._start_operation("install-and-use", pack.name)
+                             if confirmed else self._set_status("Installation cancelled."))
+        elif pack.default:
+            self._set_status(f"{pack.name} is already active.")
+        else:
+            self._start_operation("use", pack.name)
+
     def _start_operation(self, action: str, name: str) -> None:
         if self._is_pending(name):
             self._set_status(f"{name} already has a queued or running operation.")
@@ -315,15 +373,24 @@ class PeonPingApp(App):
         self.current_operation = self.pending.popleft()
         action, name = self.current_operation
         self._update_pack_row(name)
-        self._set_status(f"{'Installing' if action == 'install' else 'Uninstalling'} {name}…")
+        verbs = {"install": "Installing", "remove": "Uninstalling", "use": "Activating",
+                 "install-and-use": "Installing and activating"}
+        self._set_status(f"{verbs[action]} {name}…")
         self._run_operation(action, name, {item["name"] for item in self.registry})
 
     @work(thread=True, group="operations")
     def _run_operation(self, action: str, name: str, registry_names: set[str]) -> None:
         try:
-            message = manage_pack(action, name, data=self.data, config=self.config_path,
-                                  executable=self.executable, cwd=self.cwd,
-                                  registry_names=registry_names, confirmed=action == "remove")
+            options = dict(data=self.data, config=self.config_path, executable=self.executable,
+                           cwd=self.cwd, registry_names=registry_names)
+            if action == "install-and-use":
+                manage_pack("install", name, **options)
+                try:
+                    message = manage_pack("use", name, **options)
+                except (OSError, ValueError) as exc:
+                    raise ValueError(f"Installed {name}, but activation failed: {exc}") from exc
+            else:
+                message = manage_pack(action, name, **options, confirmed=action == "remove")
         except (OSError, ValueError) as exc:
             message = str(exc)
         try:
@@ -336,9 +403,12 @@ class PeonPingApp(App):
 
     def _finish_operation(self, name: str, packs, config, message: str) -> None:
         self.current_operation = None
+        previous_active = {p.name for p in self.packs if p.default}
         if packs is not None:
             self.packs, self.config = packs, config
         self._update_pack_row(name)
+        for changed in previous_active.symmetric_difference({p.name for p in self.packs if p.default}) - {name}:
+            self._update_pack_row(changed)
         table = self.query_one("#packs", DataTable)
         selected = self._selected_pack() if table.row_count else None
         if selected and selected.name == name:
