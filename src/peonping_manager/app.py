@@ -65,6 +65,45 @@ class ConfirmRemoval(ModalScreen[bool]):
         self.query_one("#confirm", Button).focus()
 
 
+class ConfirmQuit(ModalScreen[bool]):
+    CSS = """
+    ConfirmQuit { align: center middle; }
+    #quit-box { width: 60; height: auto; padding: 1 2; background: $surface; border: solid $primary; }
+    #quit-buttons { height: 3; }
+    """
+    BINDINGS = [
+        Binding("escape", "cancel", "Cancel"),
+        Binding("left,up", "focus_cancel", "Cancel button", show=False),
+        Binding("right,down", "focus_confirm", "Quit button", show=False),
+    ]
+
+    def __init__(self, busy: bool):
+        super().__init__()
+        self.busy = busy
+
+    def compose(self) -> ComposeResult:
+        message = "Quit Peon Ping Manager?"
+        if self.busy:
+            message += " A pack operation is running or queued; queued operations will be lost."
+        with Vertical(id="quit-box"):
+            yield Static(message, markup=False)
+            with Horizontal(id="quit-buttons"):
+                yield Button("Cancel", id="quit-cancel", variant="default")
+                yield Button("Quit", id="quit-confirm", variant="error")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "quit-confirm")
+
+    def action_cancel(self) -> None:
+        self.dismiss(False)
+
+    def action_focus_cancel(self) -> None:
+        self.query_one("#quit-cancel", Button).focus()
+
+    def action_focus_confirm(self) -> None:
+        self.query_one("#quit-confirm", Button).focus()
+
+
 class PeonPingApp(App):
     TITLE = "Peon Ping Manager"
     BINDINGS = [
@@ -72,7 +111,7 @@ class PeonPingApp(App):
         Binding("r", "refresh_inventory", "Refresh"),
         Binding("i", "install_pack", "Install"),
         Binding("u", "uninstall_pack", "Uninstall"),
-        Binding("q", "quit", "Quit"),
+        Binding("ctrl+q", "confirm_quit", "Quit", priority=True),
     ]
     CSS = """
     #filters { height: 3; }
@@ -112,7 +151,7 @@ class PeonPingApp(App):
             with Vertical(id="details"):
                 yield Static("Select a pack to view details.", id="detail-text", markup=False)
         yield Static("Loading inventory…", id="status", markup=False)
-        yield Static(" / Search   i Install   u Uninstall   r Refresh   q Quit",
+        yield Static(" / Search   i Install   u Uninstall   r Refresh   Ctrl+Q Quit",
                      id="commands", markup=False)
 
     def on_mount(self) -> None:
@@ -216,6 +255,9 @@ class PeonPingApp(App):
 
     def action_search(self) -> None:
         self.query_one("#search", Input).focus()
+
+    def action_confirm_quit(self) -> None:
+        self.push_screen(ConfirmQuit(self.busy), lambda confirmed: self.exit() if confirmed else None)
 
     def _selected_pack(self):
         table = self.query_one("#packs", DataTable)

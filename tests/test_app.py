@@ -14,6 +14,25 @@ except ImportError:
 
 @unittest.skipIf(PeonPingApp is None, "Textual is not installed")
 class AppTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ctrl_q_confirms_before_quitting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")):
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.press("ctrl+q")
+                    self.assertEqual(len(app.screen_stack), 2)
+                    await pilot.press("escape")
+                    self.assertEqual(len(app.screen_stack), 1)
+                    await pilot.press("ctrl+q")
+                    await pilot.press("right", "enter")
+                    await pilot.pause()
+                    self.assertFalse(app.is_running)
+
     async def test_browser_filters_installed_packs(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
