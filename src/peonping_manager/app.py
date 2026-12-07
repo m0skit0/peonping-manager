@@ -175,7 +175,6 @@ class PeonPingApp(App):
     #content { height: 1fr; }
     #packs { width: 55%; }
     #details { width: 45%; padding: 1 2; overflow-y: auto; }
-    #status { height: 3; padding: 0 1; }
     #commands { height: 1; background: $primary; color: $text; }
     """
 
@@ -204,7 +203,6 @@ class PeonPingApp(App):
             yield PackTable(id="packs", cursor_type="row")
             with Vertical(id="details"):
                 yield Static("Select a pack to view details.", id="detail-text", markup=False)
-        yield Static("Loading inventory…", id="status", markup=False)
         yield Static(" / Search   i Install   u Uninstall   a/Enter Activate   r Refresh   Ctrl+Q Quit",
                      id="commands", markup=False)
 
@@ -226,11 +224,11 @@ class PeonPingApp(App):
         except (OSError, ValueError) as exc:
             self.call_from_thread(self._set_status, f"Inventory error: {exc}")
 
-    def _set_status(self, message: str) -> None:
+    def _set_status(self, message: str, *, severity: str = "information") -> None:
         if self.current_operation:
             action, name = self.current_operation
             message += f"\nRunning: {action} {name} | Queued: {len(self.pending)}"
-        self.query_one("#status", Static).update(message)
+        self.notify(message, severity=severity, timeout=8)
 
     def _apply_inventory(self, packs, config, registry, status: str) -> None:
         self.packs = packs
@@ -344,8 +342,7 @@ class PeonPingApp(App):
             self._set_status(f"{pack.name} is not installed.")
         elif pack.default:
             message = "Cannot uninstall the active pack. Switch to another active pack first."
-            self._set_status(message)
-            self.notify(message, severity="warning", timeout=8)
+            self._set_status(message, severity="warning")
         else:
             self.push_screen(ConfirmRemoval(pack.name),
                              lambda confirmed: self._start_operation("remove", pack.name)
@@ -433,7 +430,6 @@ class PeonPingApp(App):
         if selected and selected.name == name:
             self._show_pack_details(selected)
         self._set_status(message)
-        self.notify(message, timeout=8)
         if self.pending:
             self._run_next()
         else:

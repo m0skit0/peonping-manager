@@ -165,7 +165,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     await app.workers.wait_for_complete()
                     manage.assert_called_once()
                     self.assertTrue(manage.call_args.kwargs["confirmed"])
-                    notify.assert_called_once_with("Uninstalled other.", timeout=8)
+                    notify.assert_any_call("Uninstalled other.", severity="information", timeout=8)
 
     async def test_active_pack_cannot_be_uninstalled(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -182,6 +182,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                 async with app.run_test() as pilot:
                     await app.workers.wait_for_complete()
                     await pilot.pause()
+                    notify.reset_mock()
                     app.query_one("#packs", DataTable).focus()
                     await pilot.press("u")
                     self.assertEqual(len(app.screen_stack), 1)
