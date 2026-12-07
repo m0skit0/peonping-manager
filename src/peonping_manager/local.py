@@ -89,6 +89,7 @@ def inventory(data: Path, config_path: Path) -> tuple[dict[str, Pack], dict, lis
         packs[directory.name] = Pack(
             name=directory.name,
             display_name=str(manifest.get("display_name") or manifest.get("name") or directory.name),
+            language=str(manifest.get("language") or ""),
             sound_count=len(sounds), installed=True, default=directory.name == default,
             partial=any(missing(s) for s in sounds), draft=bool(manifest.get("x_openpeon_draft")),
             sounds=sounds,

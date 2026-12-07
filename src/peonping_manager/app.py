@@ -8,7 +8,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.events import Key
-from textual.widgets import DataTable, Footer, Header, Input, Static
+from textual.widgets import DataTable, Footer, Header, Input, Select, Static
 from textual import work
 
 from .catalog import load_registry, merge
@@ -33,7 +33,10 @@ class PeonPingApp(App):
         Binding("q", "quit", "Quit"),
     ]
     CSS = """
-    #search { height: 3; }
+    #filters { height: 3; }
+    #search { width: 1fr; }
+    #language { width: 24; }
+    #pack-status { width: 20; }
     #content { height: 1fr; }
     #packs { width: 55%; }
     #details { width: 45%; padding: 1 2; overflow-y: auto; }
@@ -50,7 +53,12 @@ class PeonPingApp(App):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield PackSearch(placeholder="Filter packs by name, description or tag", id="search")
+        with Horizontal(id="filters"):
+            yield PackSearch(placeholder="Filter packs by name, description or tag", id="search")
+            yield PackSearch(placeholder="Language (e.g. en)", id="language")
+            yield Select([("All packs", "all"), ("Installed", "installed"),
+                          ("Available", "available")], value="all", allow_blank=False,
+                         id="pack-status")
         with Horizontal(id="content"):
             yield DataTable(id="packs", cursor_type="row")
             with Vertical(id="details"):
@@ -85,11 +93,21 @@ class PeonPingApp(App):
 
     def _render_packs(self) -> None:
         query = self.query_one("#search", Input).value.casefold().strip()
+        language = self.query_one("#language", Input).value.casefold().strip()
+        status = self.query_one("#pack-status", Select).value
         table = self.query_one("#packs", DataTable)
         table.clear()
         for pack in self.packs:
             text = " ".join((pack.name, pack.display_name, pack.description, *pack.tags)).casefold()
             if query not in text:
+                continue
+            languages = [value.strip().casefold() for value in pack.language.split(",")]
+            if language and not any(value == language or value.startswith(language + "-")
+                                    for value in languages):
+                continue
+            if status == "installed" and not pack.installed:
+                continue
+            if status == "available" and pack.installed:
                 continue
             flags = [label for label, value in (
                 ("default", pack.default), ("installed", pack.installed),
@@ -101,7 +119,11 @@ class PeonPingApp(App):
         self.query_one("#detail-text", Static).update("Select a pack to view details.")
 
     def on_input_changed(self, event: Input.Changed) -> None:
-        if event.input.id == "search":
+        if event.input.id in ("search", "language"):
+            self._render_packs()
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        if event.select.id == "pack-status":
             self._render_packs()
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
