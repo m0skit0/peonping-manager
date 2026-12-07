@@ -1,6 +1,7 @@
 """Initial read-only pack browser."""
 
 import os
+from collections import deque
 from pathlib import Path
 
 from rich.text import Text
@@ -9,7 +10,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.events import Key
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Select, Static
+from textual.widgets import Button, DataTable, Header, Input, Select, Static
 from textual import work
 
 from .catalog import load_registry, merge
@@ -82,6 +83,7 @@ class PeonPingApp(App):
     #packs { width: 55%; }
     #details { width: 45%; padding: 1 2; overflow-y: auto; }
     #status { height: 3; padding: 0 1; }
+    #commands { height: 1; background: $primary; color: $text; }
     """
 
     def __init__(self, data: Path, config: Path, executable: str):
@@ -92,6 +94,8 @@ class PeonPingApp(App):
         self.packs = []
         self.config = {}
         self.busy = False
+        self.pending = deque()
+        self.current_operation = None
         self.registry = []
         self.cwd = Path.cwd()
 
@@ -108,7 +112,8 @@ class PeonPingApp(App):
             with Vertical(id="details"):
                 yield Static("Select a pack to view details.", id="detail-text", markup=False)
         yield Static("Loading inventory…", id="status", markup=False)
-        yield Footer()
+        yield Static(" / Search   i Install   u Uninstall   r Refresh   q Quit",
+                     id="commands", markup=False)
 
     def on_mount(self) -> None:
         self.query_one("#packs", DataTable).add_columns("Pack", "Language", "Sounds", "Status")
@@ -129,7 +134,10 @@ class PeonPingApp(App):
             self.call_from_thread(self._set_status, f"Inventory error: {exc}")
 
     def _set_status(self, message: str) -> None:
-        self.query_one("#status", Static).update(f"{message}\nConfig: {self.config_path}")
+        if self.current_operation:
+            action, name = self.current_operation
+            message += f"\nRunning: {action} {name} | Queued: {len(self.pending)}"
+        self.query_one("#status", Static).update(message)
 
     def _apply_inventory(self, packs, config, registry, status: str) -> None:
         self.packs = packs
@@ -167,11 +175,14 @@ class PeonPingApp(App):
                 and (status != "installed" or pack.installed)
                 and (status != "available" or not pack.installed))
 
-    @staticmethod
-    def _pack_cells(pack):
+    def _pack_cells(self, pack):
         flags = [label for label, value in (
             ("active", pack.default), ("installed", pack.installed),
             ("partial", pack.partial), ("draft", pack.draft)) if value]
+        if self.current_operation and self.current_operation[1] == pack.name:
+            flags.append("running")
+        elif any(name == pack.name for _, name in self.pending):
+            flags.append("queued")
         style = "green" if pack.installed else "cyan"
         return (Text(pack.name, style=style), pack.language or "-",
                 str(pack.sound_count if pack.sound_count is not None else "-"),
@@ -215,24 +226,22 @@ class PeonPingApp(App):
         return next((pack for pack in self.packs if pack.name == name), None)
 
     def action_install_pack(self) -> None:
-        if self.busy:
-            self._set_status("Another pack operation is in progress.")
-            return
         pack = self._selected_pack()
         if pack:
-            if pack.installed:
+            if self._is_pending(pack.name):
+                self._set_status(f"{pack.name} already has a queued or running operation.")
+            elif pack.installed:
                 self._set_status(f"{pack.name} is already installed.")
             else:
                 self._start_operation("install", pack.name)
 
     def action_uninstall_pack(self) -> None:
-        if self.busy:
-            self._set_status("Another pack operation is in progress.")
-            return
         pack = self._selected_pack()
         if not pack:
             return
-        if not pack.installed:
+        if self._is_pending(pack.name):
+            self._set_status(f"{pack.name} already has a queued or running operation.")
+        elif not pack.installed:
             self._set_status(f"{pack.name} is not installed.")
         elif pack.default:
             self._set_status("Cannot uninstall the active/default pack. Switch packs first.")
@@ -242,9 +251,28 @@ class PeonPingApp(App):
                              if confirmed else self._set_status("Uninstall cancelled."))
 
     def _start_operation(self, action: str, name: str) -> None:
-        if self.busy:
+        if self._is_pending(name):
+            self._set_status(f"{name} already has a queued or running operation.")
+            return
+        self.pending.append((action, name))
+        self._update_pack_row(name)
+        if self.current_operation is None:
+            self._run_next()
+        else:
+            self._set_status(f"Queued {action} for {name}.")
+
+    def _is_pending(self, name: str) -> bool:
+        return ((self.current_operation is not None and self.current_operation[1] == name)
+                or any(queued_name == name for _, queued_name in self.pending))
+
+    def _run_next(self) -> None:
+        if not self.pending:
+            self.busy = False
             return
         self.busy = True
+        self.current_operation = self.pending.popleft()
+        action, name = self.current_operation
+        self._update_pack_row(name)
         self._set_status(f"{'Installing' if action == 'install' else 'Uninstalling'} {name}…")
         self._run_operation(action, name, {item["name"] for item in self.registry})
 
@@ -265,21 +293,30 @@ class PeonPingApp(App):
                                   f"{message} Could not refresh inventory: {exc}")
 
     def _finish_operation(self, name: str, packs, config, message: str) -> None:
-        self.busy = False
+        self.current_operation = None
         if packs is not None:
             self.packs, self.config = packs, config
-            table = self.query_one("#packs", DataTable)
-            pack = next((p for p in packs if p.name == name), None)
-            visible = any(key.value == name for key in table.rows)
-            matches = pack is not None and self._matches_filters(pack)
-            if visible and not matches:
-                table.remove_row(name)
-            elif visible:
-                for column, value in zip(table.columns, self._pack_cells(pack)):
-                    table.update_cell(name, column, value)
-            elif matches:
-                table.add_row(*self._pack_cells(pack), key=name)
-            selected = self._selected_pack() if table.row_count else None
-            if selected and selected.name == name:
-                self._show_pack_details(selected)
+        self._update_pack_row(name)
+        table = self.query_one("#packs", DataTable)
+        selected = self._selected_pack() if table.row_count else None
+        if selected and selected.name == name:
+            self._show_pack_details(selected)
         self._set_status(message)
+        self.notify(message, timeout=8)
+        if self.pending:
+            self._run_next()
+        else:
+            self.busy = False
+
+    def _update_pack_row(self, name: str) -> None:
+        table = self.query_one("#packs", DataTable)
+        pack = next((p for p in self.packs if p.name == name), None)
+        visible = any(key.value == name for key in table.rows)
+        matches = pack is not None and self._matches_filters(pack)
+        if visible and not matches:
+            table.remove_row(name)
+        elif visible:
+            for column, value in zip(table.columns, self._pack_cells(pack)):
+                table.update_cell(name, column, value)
+        elif matches:
+            table.add_row(*self._pack_cells(pack), key=name)

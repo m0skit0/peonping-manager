@@ -1,5 +1,6 @@
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -29,6 +30,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     await pilot.pause()
                     table = app.query_one("#packs", DataTable)
                     self.assertEqual(table.row_count, 1)
+                    self.assertIn("i Install", str(app.query_one("#commands").render()))
                     self.assertEqual(table.get_cell_at((0, 0)).style, "green")
                     self.assertIn("active", table.get_cell_at((0, 3)).plain)
                     app.query_one("#search", Input).value = "not found"
@@ -114,7 +116,8 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
             config.write_text('{"default_pack":"base"}')
             app = PeonPingApp(data, config, "/usr/bin/peon")
             with patch("peonping_manager.app.load_registry", return_value=([], "ok")), \
-                 patch("peonping_manager.app.manage_pack", return_value="Uninstalled other.") as manage:
+                 patch("peonping_manager.app.manage_pack", return_value="Uninstalled other.") as manage, \
+                 patch.object(app, "notify") as notify:
                 async with app.run_test() as pilot:
                     await app.workers.wait_for_complete()
                     await pilot.pause()
@@ -141,6 +144,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     await app.workers.wait_for_complete()
                     manage.assert_called_once()
                     self.assertTrue(manage.call_args.kwargs["confirmed"])
+                    notify.assert_called_once_with("Uninstalled other.", timeout=8)
 
     async def test_selection_is_preserved_after_install(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -178,3 +182,48 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(table.scroll_y, scroll_y)
                     self.assertEqual(table.get_cell_at((table.cursor_row, 0)).plain, "pack25")
                     self.assertIn("installed", table.get_cell_at((table.cursor_row, 3)).plain)
+
+    async def test_operations_are_queued_and_run_sequentially(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            registry = [{"name": "alpha"}, {"name": "beta"}]
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            release = threading.Event()
+            calls = []
+
+            def install(action, name, **kwargs):
+                calls.append(name)
+                if name == "alpha":
+                    release.wait(timeout=5)
+                directory = data / "packs" / name
+                directory.mkdir()
+                (directory / "openpeon.json").write_text('{"categories": {}}')
+                return f"Installed {name}."
+
+            with patch("peonping_manager.app.load_registry", return_value=(registry, "ok")), \
+                 patch("peonping_manager.app.manage_pack", side_effect=install):
+                try:
+                    async with app.run_test() as pilot:
+                        await app.workers.wait_for_complete()
+                        await pilot.pause()
+                        table = app.query_one("#packs", DataTable)
+                        table.focus()
+                        await pilot.press("i")
+                        table.move_cursor(row=1)
+                        await pilot.press("i")
+                        await pilot.press("i")  # Duplicate must not be queued.
+                        self.assertEqual(list(app.pending), [("install", "beta")])
+                        self.assertIn("queued", table.get_cell_at((1, 3)).plain)
+                        release.set()
+                        await pilot.pause()
+                        await app.workers.wait_for_complete()
+                        await pilot.pause()
+                        await app.workers.wait_for_complete()
+                        self.assertEqual(calls, ["alpha", "beta"])
+                        self.assertFalse(app.busy)
+                        self.assertIn("installed", table.get_cell_at((1, 3)).plain)
+                finally:
+                    release.set()
