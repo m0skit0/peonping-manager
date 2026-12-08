@@ -18,6 +18,45 @@ except ImportError:
 
 @unittest.skipIf(PeonPingApp is None, "Textual is not installed")
 class AppTests(unittest.IsolatedAsyncioTestCase):
+    async def test_registry_metadata_for_installed_and_available_packs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            directory = data / "packs/installed"
+            directory.mkdir(parents=True)
+            (directory / "openpeon.json").write_text('{"categories": {}}')
+            config = data / "config.json"
+            config.write_text("{}")
+            registry = [
+                {"name": "available", "author": {"name": "Alice"},
+                 "total_size_bytes": 1234567, "trust_tier": "community"},
+                {"name": "installed", "author": {"github": "bob"},
+                 "total_size_bytes": 0, "trust_tier": "verified"},
+                {"name": "missing", "author": [], "total_size_bytes": -1,
+                 "trust_tier": {}},
+            ]
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=(registry, "ok")):
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    detail = str(app.query_one("#detail-text").render())
+                    self.assertIn("Author: Alice", detail)
+                    self.assertIn("Registry size: 1,205.6 KiB", detail)
+                    self.assertIn("Registry trust tier: community", detail)
+                    table = app.query_one("#packs", DataTable)
+                    table.move_cursor(row=1)
+                    await pilot.pause()
+                    detail = str(app.query_one("#detail-text").render())
+                    self.assertIn("Author: bob", detail)
+                    self.assertIn("Registry size: 0.0 KiB", detail)
+                    self.assertIn("Registry trust tier: verified", detail)
+                    table.move_cursor(row=2)
+                    await pilot.pause()
+                    detail = str(app.query_one("#detail-text").render())
+                    self.assertNotIn("Author:", detail)
+                    self.assertNotIn("Registry size:", detail)
+                    self.assertNotIn("Registry trust tier:", detail)
+
     async def test_remote_details_cache_and_preview(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)

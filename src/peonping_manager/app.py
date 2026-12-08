@@ -344,6 +344,9 @@ class PeonPingApp(App):
 
     def _show_pack_details(self, pack) -> None:
         lines = [pack.display_name, pack.name, "", pack.description or "No description available."]
+        metadata = self._registry_metadata(pack.registry)
+        if metadata:
+            lines.extend(["", *metadata])
         if pack.installed:
             lines.extend(["", "Sounds:"])
             lines.extend(f"{s.category}: {s.filename}" + (f" — {s.label}" if s.label else "")
@@ -370,6 +373,22 @@ class PeonPingApp(App):
         if self._playback_may_vary():
             lines.extend(["", "Playback may use another pack due to rotation or bindings."])
         self.query_one("#detail-text", Static).update("\n".join(lines))
+
+    @staticmethod
+    def _registry_metadata(registry):
+        lines = []
+        author = registry.get("author")
+        if isinstance(author, dict):
+            author = author.get("name") or author.get("github")
+        if isinstance(author, str) and author.strip():
+            lines.append(f"Author: {author.strip()}")
+        size = registry.get("total_size_bytes")
+        if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+            lines.append(f"Registry size: {size / 1024:,.1f} KiB")
+        trust = registry.get("trust_tier")
+        if isinstance(trust, str) and trust.strip():
+            lines.append(f"Registry trust tier: {trust.strip()}")
+        return lines
 
     @staticmethod
     def _remote_preview(pack, error):

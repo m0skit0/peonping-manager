@@ -2,6 +2,8 @@
 
 A terminal interface for managing Peon Ping sound packs. Browse and filter registry and installed packs, inspect their sounds, and install, uninstall, or activate packs.
 
+The detail pane also shows author, registry-reported size, and trust tier when available.
+
 ## Requirements and running
 
 Python 3.11+ and an existing `peon` installation are required.

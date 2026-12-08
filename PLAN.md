@@ -36,9 +36,9 @@ README.md
 
 - [x] **Scaffold and preflight:** Installable `peonping-manager` CLI, Textual dependency, startup checks, and discovery/config-scope tests.
 - [x] **Initial inventory:** Registry fetch and offline cache, local pack and default detection, local manifest sound listing, catalog merge, and partial/draft markers. Tests cover custom packs, malformed manifests, offline cache, and missing sound files.
-- [x] **Browse:** The list/detail screen supports keyboard navigation, pack text search, language and status filters, background refresh, local and on-demand remote sound listings, and an active-pack bar. Sound/category search, additional detail metadata, and visible configuration scope remain future work.
+- [x] **Browse:** The list/detail screen supports keyboard navigation, pack text search, language and status filters, background refresh, local and on-demand remote sound listings, registry author/size/trust metadata, and an active-pack bar. Sound/category search and visible configuration scope remain future work.
 - [x] **Manage:** Install, uninstall, and activate via the Peon CLI, with confirmations where needed, sequential operation queuing, notifications, and post-operation verification. Activating an available pack offers to install it first; incomplete or draft packs cannot be activated.
-- [x] **Tests and documentation:** Inventory, mocked CLI, and Textual UI tests cover core behavior; the README documents setup and controls. Broader network coverage and a manual smoke test against an isolated Peon Ping directory remain desirable.
+- [x] **Tests and documentation:** Inventory, mocked CLI, and Textual UI tests cover core behavior; the README documents setup and controls. The user reports successful manual use; broader network coverage and a smoke test against an isolated Peon Ping directory remain desirable.
 
 The application modifies packs and configuration through the Peon CLI, not directly. Playback override warnings are based on detected configuration fields; full behavior across all Peon Ping rotation and binding modes still needs verification.
 
@@ -50,7 +50,7 @@ The application modifies packs and configuration through the Peon CLI, not direc
 4. [x] Show registry previews and counts when retrieval fails; refresh permits retrying failed requests.
 5. [x] Cover retrieval, validation, fallback, caching, and selection changes with mocked network and UI tests; document behavior in the README.
 
-Sound/category search and additional metadata can follow after remote browsing works.
+Sound/category search and visible configuration scope remain possible next steps.
 
 ## Acceptance criteria
 
