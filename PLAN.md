@@ -10,9 +10,9 @@ Build a small keyboard-driven TUI for browsing Peon Ping sound packs, finding so
 
 - One main screen lists registry packs together with locally installed packs (including custom packs absent from the registry). Show name, display name, language, sound count, installed state, and a distinct **default** marker.
 - `/` searches pack name, display name, description, and tags; offer an Installed-only toggle and a language filter. Filtering happens locally, without a network request on every keystroke.
-- Selecting a pack opens a detail pane with description, author, size/trust metadata when available, and sounds grouped by event category. Search sounds by filename or label and filter by category. Read the local manifest for installed packs; fetch a remote pack's manifest *on demand* for a full sound list. If the remote manifest cannot be fetched, show the registry's preview filenames/count rather than implying the list is complete.
+- Selecting a pack opens a detail pane with description, author, registry-reported size in KiB, trust metadata when available, and sounds labeled by event category. Read the local manifest for installed packs; fetch a remote pack's manifest *on demand* for a full sound list. If the remote manifest cannot be fetched, show the registry's preview filenames/count rather than implying the list is complete. Searching sounds by filename or label and filtering by category remain future work.
 - Actions: `i` install a registry pack, `u` uninstall an installed pack (after a confirmation naming it), `a` set an installed pack as the default, `r` refresh the registry/local state, and `Ctrl+Q` quit with confirmation. Show operation progress and result/error notifications; never freeze the interface during a download.
-- Show the scope of "active" accurately: `peon packs use` sets `default_pack`, but rotation, session overrides, and path/IDE bindings can select a different pack at playback time. Display a notice when these settings are in effect; do not silently change them.
+- Show the scope of "active" accurately: `peon packs use` sets `default_pack`, but rotation, session overrides, and path/IDE bindings can select a different pack at playback time. Display a notice when these settings are in effect; do not silently change them. Show the effective configuration scope and path directly below the active pack in the same two-line bar.
 
 ## Integration and design
 
@@ -36,7 +36,7 @@ README.md
 
 - [x] **Scaffold and preflight:** Installable `peonping-manager` CLI, Textual dependency, startup checks, and discovery/config-scope tests.
 - [x] **Initial inventory:** Registry fetch and offline cache, local pack and default detection, local manifest sound listing, catalog merge, and partial/draft markers. Tests cover custom packs, malformed manifests, offline cache, and missing sound files.
-- [x] **Browse:** The list/detail screen supports keyboard navigation, pack text search, language and status filters, background refresh, local and on-demand remote sound listings, registry author/size/trust metadata, and an active-pack bar. Sound/category search and visible configuration scope remain future work.
+- [x] **Browse:** The list/detail screen supports keyboard navigation, pack text search, language and status filters, background refresh, local and on-demand remote sound listings, registry author/size/trust metadata, and an active-pack bar showing configuration scope and path. Sound/category search remains future work.
 - [x] **Manage:** Install, uninstall, and activate via the Peon CLI, with confirmations where needed, sequential operation queuing, notifications, and post-operation verification. Activating an available pack offers to install it first; incomplete or draft packs cannot be activated.
 - [x] **Tests and documentation:** Inventory, mocked CLI, and Textual UI tests cover core behavior; the README documents setup and controls. The user reports successful manual use; broader network coverage and a smoke test against an isolated Peon Ping directory remain desirable.
 
@@ -50,7 +50,7 @@ The application modifies packs and configuration through the Peon CLI, not direc
 4. [x] Show registry previews and counts when retrieval fails; refresh permits retrying failed requests.
 5. [x] Cover retrieval, validation, fallback, caching, and selection changes with mocked network and UI tests; document behavior in the README.
 
-Sound/category search and visible configuration scope remain possible next steps.
+Sound/category search remains a possible next step.
 
 ## Acceptance criteria
 

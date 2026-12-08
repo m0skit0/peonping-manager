@@ -196,7 +196,7 @@ class PeonPingApp(App):
     #packs { width: 55%; }
     #details { width: 45%; padding: 1 2; overflow-y: auto; }
     #active-pack {
-        height: 3;
+        height: 2;
         padding: 0 1;
         content-align: left middle;
         background: $success-darken-2;
@@ -437,7 +437,11 @@ class PeonPingApp(App):
     def _update_active_pack(self) -> None:
         name = self.config.get("default_pack", self.config.get("active_pack", "peon"))
         suffix = "  ·  playback may vary" if self._playback_may_vary() else ""
-        self.query_one("#active-pack", Static).update(f"Active: {name}{suffix}")
+        project_config = self.cwd / ".claude/hooks/peon-ping/config.json"
+        scope = ("project-local" if os.path.abspath(self.config_path) == os.path.abspath(project_config)
+                 else "global")
+        self.query_one("#active-pack", Static).update(
+            f"Active: {name}{suffix}\nConfig ({scope}): {self.config_path}")
 
     def action_search(self) -> None:
         self.query_one("#search", Input).focus()

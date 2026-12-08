@@ -18,6 +18,30 @@ except ImportError:
 
 @unittest.skipIf(PeonPingApp is None, "Textual is not installed")
 class AppTests(unittest.IsolatedAsyncioTestCase):
+    async def test_active_widget_shows_effective_configuration_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "peon"
+            (data / "packs").mkdir(parents=True)
+            project = root / "project"
+            project_config = project / ".claude/hooks/peon-ping/config.json"
+            project_config.parent.mkdir(parents=True)
+            project_config.write_text('{"default_pack":"project-pack"}')
+            global_config = data / "config.json"
+            global_config.write_text('{"default_pack":"global-pack"}')
+            for config, scope, name in ((project_config, "project-local", "project-pack"),
+                                        (global_config, "global", "global-pack")):
+                with self.subTest(scope=scope):
+                    app = PeonPingApp(data, config, "/usr/bin/peon")
+                    app.cwd = project
+                    with patch("peonping_manager.app.load_registry", return_value=([], "ok")):
+                        async with app.run_test() as pilot:
+                            await app.workers.wait_for_complete()
+                            await pilot.pause()
+                            detail = str(app.query_one("#active-pack").render())
+                            self.assertIn(f"Active: {name}", detail)
+                            self.assertIn(f"Config ({scope}): {config}", detail)
+
     async def test_registry_metadata_for_installed_and_available_packs(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
