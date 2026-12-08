@@ -187,9 +187,11 @@ class PeonPingApp(App):
     ]
     CSS = """
     #filters { height: 3; }
+    #search { border-left: none; }
     #search { width: 1fr; }
     #language { width: 24; }
     #pack-status { width: 20; }
+    #pack-status SelectCurrent { border-right: none; }
     #content { height: 1fr; }
     #packs { width: 55%; }
     #details { width: 45%; padding: 1 2; overflow-y: auto; }
