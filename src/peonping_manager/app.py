@@ -193,6 +193,14 @@ class PeonPingApp(App):
     #content { height: 1fr; }
     #packs { width: 55%; }
     #details { width: 45%; padding: 1 2; overflow-y: auto; }
+    #active-pack {
+        height: 3;
+        padding: 0 1;
+        content-align: left middle;
+        background: $success-darken-2;
+        color: $text;
+        text-style: bold;
+    }
     #commands { height: 1; background: $primary; color: $text; }
     """
 
@@ -233,6 +241,7 @@ class PeonPingApp(App):
             yield PackTable(id="packs", cursor_type="row")
             with Vertical(id="details"):
                 yield Static("Select a pack to view details.", id="detail-text", markup=False)
+        yield Static("Active: loading…", id="active-pack", markup=False)
         yield Static(" / Search   i Install   u Uninstall   a/Enter Activate   r Refresh   Ctrl+Q Quit",
                      id="commands", markup=False)
 
@@ -264,6 +273,7 @@ class PeonPingApp(App):
         self.packs = packs
         self.config = config
         self.registry = registry
+        self._update_active_pack()
         self._set_status(status)
         self._render_packs()
 
@@ -334,9 +344,19 @@ class PeonPingApp(App):
                          for s in pack.sounds)
         else:
             lines.extend(["", "Remote sound details are not yet available."])
-        if self.config.get("pack_rotation") or self.config.get("path_rules") or self.config.get("ide_bindings") or self.config.get("pack_rotation_mode") in ("session_override", "agentskill"):
+        if self._playback_may_vary():
             lines.extend(["", "Playback may use another pack due to rotation or bindings."])
         self.query_one("#detail-text", Static).update("\n".join(lines))
+
+    def _playback_may_vary(self) -> bool:
+        return bool(self.config.get("pack_rotation") or self.config.get("path_rules")
+                    or self.config.get("ide_rules") or self.config.get("ide_bindings")
+                    or self.config.get("pack_rotation_mode") in ("session_override", "agentskill"))
+
+    def _update_active_pack(self) -> None:
+        name = self.config.get("default_pack", self.config.get("active_pack", "peon"))
+        suffix = "  ·  playback may vary" if self._playback_may_vary() else ""
+        self.query_one("#active-pack", Static).update(f"Active: {name}{suffix}")
 
     def action_search(self) -> None:
         self.query_one("#search", Input).focus()
@@ -456,6 +476,7 @@ class PeonPingApp(App):
         previous_active = {p.name for p in self.packs if p.default}
         if packs is not None:
             self.packs, self.config = packs, config
+            self._update_active_pack()
         self._update_pack_row(name)
         for changed in previous_active.symmetric_difference({p.name for p in self.packs if p.default}) - {name}:
             self._update_pack_row(changed)

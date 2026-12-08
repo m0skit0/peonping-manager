@@ -96,12 +96,14 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     await pilot.pause()
                     table = app.query_one("#packs", DataTable)
                     self.assertEqual(table.row_count, 1)
+                    self.assertIn("Active: custom", str(app.query_one("#active-pack").render()))
                     self.assertIn("i Install", str(app.query_one("#commands").render()))
                     self.assertEqual(table.get_cell_at((0, 0)).style, "green")
                     self.assertIn("active", table.get_cell_at((0, 3)).plain)
                     app.query_one("#search", Input).value = "not found"
                     await pilot.pause()
                     self.assertEqual(table.row_count, 0)
+                    self.assertIn("Active: custom", str(app.query_one("#active-pack").render()))
 
     async def test_navigation_keys_focus_list_from_search(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -349,6 +351,20 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                         clear.assert_not_called()
                     self.assertNotIn("active", table.get_cell_at((0, 3)).plain)
                     self.assertIn("active", table.get_cell_at((1, 3)).plain)
+                    self.assertIn("Active: other", str(app.query_one("#active-pack").render()))
+
+    async def test_active_line_warns_about_ide_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text('{"default_pack":"base","ide_rules":[{"ide":"x","pack":"other"}]}')
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")):
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    self.assertIn("playback may vary", str(app.query_one("#active-pack").render()))
 
     async def test_single_click_selects_and_double_click_activates(self):
         with tempfile.TemporaryDirectory() as tmp:
