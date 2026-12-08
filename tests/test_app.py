@@ -73,6 +73,8 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     await app.workers.wait_for_complete()
                     await pilot.press("ctrl+q")
                     self.assertEqual(len(app.screen_stack), 2)
+                    await pilot.press("ctrl+q")
+                    self.assertEqual(len(app.screen_stack), 2)
                     await pilot.press("escape")
                     self.assertEqual(len(app.screen_stack), 1)
                     await pilot.press("ctrl+q")

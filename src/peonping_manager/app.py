@@ -364,6 +364,8 @@ class PeonPingApp(App):
         self.query_one("#search", Input).focus()
 
     def action_confirm_quit(self) -> None:
+        if isinstance(self.screen, ConfirmQuit):
+            return
         self.push_screen(ConfirmQuit(self.busy), lambda confirmed: self.exit() if confirmed else None)
 
     def action_command_palette(self) -> None:
