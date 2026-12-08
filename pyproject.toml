@@ -1,13 +1,24 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "peonping-manager"
-version = "0.1.0"
+version = "0.1.1"
 description = "A terminal interface for Peon Ping sound packs"
+readme = "README.md"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["textual>=0.89,<2"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio",
+]
+
+[project.urls]
+Homepage = "https://github.com/m0skit0/peonping-manager"
+Issues = "https://github.com/m0skit0/peonping-manager/issues"
 
 [project.scripts]
 peonping-manager = "peonping_manager.__main__:main"
