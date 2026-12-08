@@ -15,7 +15,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Header, Input, Select, Static
 from textual import work
 
-from .catalog import load_registry, merge
+from .catalog import load_registry, load_remote_sounds, manifest_source, merge
 from .local import inventory
 from .peon_cli import manage_pack
 
@@ -218,6 +218,9 @@ class PeonPingApp(App):
         self.current_operation = None
         self.registry = []
         self.cwd = Path.cwd()
+        self.remote_sounds = {}
+        self.remote_errors = {}
+        self.remote_loading = set()
 
     def get_system_commands(self, screen):
         for command in super().get_system_commands(screen):
@@ -275,6 +278,7 @@ class PeonPingApp(App):
         self.packs = packs
         self.config = config
         self.registry = registry
+        self.remote_errors.clear()
         self._update_active_pack()
         self._set_status(status)
         self._render_packs()
@@ -345,10 +349,66 @@ class PeonPingApp(App):
             lines.extend(f"{s.category}: {s.filename}" + (f" — {s.label}" if s.label else "")
                          for s in pack.sounds)
         else:
-            lines.extend(["", "Remote sound details are not yet available."])
+            try:
+                source = manifest_source(pack.registry)
+            except ValueError as exc:
+                lines.extend(self._remote_preview(pack, str(exc)))
+            else:
+                if source in self.remote_sounds:
+                    lines.extend(["", "Remote sounds:"])
+                    lines.extend(f"{s.category}: {s.filename}" + (f" — {s.label}" if s.label else "")
+                                 for s in self.remote_sounds[source])
+                    if not self.remote_sounds[source]:
+                        lines.append("No sounds listed.")
+                elif source in self.remote_errors:
+                    lines.extend(self._remote_preview(pack, self.remote_errors[source]))
+                else:
+                    lines.extend(["", "Loading remote sound details…"])
+                    if source not in self.remote_loading:
+                        self.remote_loading.add(source)
+                        self._fetch_remote_sounds(source)
         if self._playback_may_vary():
             lines.extend(["", "Playback may use another pack due to rotation or bindings."])
         self.query_one("#detail-text", Static).update("\n".join(lines))
+
+    @staticmethod
+    def _remote_preview(pack, error):
+        lines = ["", f"Remote sound details unavailable: {error}"]
+        previews = pack.registry.get("preview_sounds")
+        if isinstance(previews, list):
+            previews = [name for name in previews if isinstance(name, str)]
+            if previews:
+                lines.extend(["", "Registry preview (incomplete):", *previews])
+        if pack.sound_count is not None:
+            lines.append(f"Registry sound count: {pack.sound_count}")
+        return lines
+
+    @work(thread=True, group="remote-manifests")
+    def _fetch_remote_sounds(self, source) -> None:
+        try:
+            sounds = load_remote_sounds(source)
+        except (OSError, ValueError, UnicodeError) as exc:
+            self.call_from_thread(self._finish_remote_sounds, source, None, str(exc))
+        else:
+            self.call_from_thread(self._finish_remote_sounds, source, sounds, None)
+
+    def _finish_remote_sounds(self, source, sounds, error) -> None:
+        self.remote_loading.discard(source)
+        if error is not None:
+            self.remote_errors[source] = error
+        else:
+            self.remote_sounds[source] = sounds
+        table = self.query_one("#packs", DataTable)
+        if not table.row_count:
+            return
+        name = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
+        pack = next((p for p in self.packs if p.name == name), None)
+        if pack and not pack.installed:
+            try:
+                if manifest_source(pack.registry) == source:
+                    self._show_pack_details(pack)
+            except ValueError:
+                pass
 
     def _playback_may_vary(self) -> bool:
         return bool(self.config.get("pack_rotation") or self.config.get("path_rules")

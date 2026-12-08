@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from peonping_manager.models import Sound
+
 try:
     from peonping_manager.app import PeonPingApp
     from rich.style import Style
@@ -16,6 +18,71 @@ except ImportError:
 
 @unittest.skipIf(PeonPingApp is None, "Textual is not installed")
 class AppTests(unittest.IsolatedAsyncioTestCase):
+    async def test_remote_details_cache_and_preview(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            registry = [{"name": "alpha", "source_repo": "owner/alpha", "source_ref": "v1"},
+                        {"name": "beta", "source_repo": "owner/beta", "source_ref": "v1",
+                         "preview_sounds": ["preview.wav"], "sound_count": 3}]
+            def fetch(source):
+                if source[0] == "owner/beta":
+                    raise OSError("offline")
+                return [Sound("task.complete", "done.wav", "Done")]
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=(registry, "ok")), \
+                 patch("peonping_manager.app.load_remote_sounds", side_effect=fetch) as loader:
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    await app.workers.wait_for_complete()
+                    self.assertIn("done.wav", str(app.query_one("#detail-text").render()))
+                    table = app.query_one("#packs", DataTable)
+                    table.move_cursor(row=1)
+                    await pilot.pause()
+                    await app.workers.wait_for_complete()
+                    detail = str(app.query_one("#detail-text").render())
+                    self.assertIn("preview.wav", detail)
+                    self.assertIn("incomplete", detail)
+                    self.assertIn("3", detail)
+                    table.move_cursor(row=0)
+                    await pilot.pause()
+                    self.assertIn("done.wav", str(app.query_one("#detail-text").render()))
+                    self.assertEqual(loader.call_count, 2)
+
+    async def test_remote_result_does_not_replace_new_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            registry = [{"name": "alpha", "source_repo": "owner/alpha", "source_ref": "v1"},
+                        {"name": "beta", "description": "Beta details"}]
+            started, release = threading.Event(), threading.Event()
+            def fetch(source):
+                started.set()
+                release.wait(5)
+                return [Sound("task.complete", "alpha.wav")]
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=(registry, "ok")), \
+                 patch("peonping_manager.app.load_remote_sounds", side_effect=fetch):
+                async with app.run_test() as pilot:
+                    for _ in range(20):
+                        if started.is_set():
+                            break
+                        await pilot.pause(0.05)
+                    self.assertTrue(started.is_set())
+                    app.query_one("#packs", DataTable).move_cursor(row=1)
+                    await pilot.pause()
+                    release.set()
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    detail = str(app.query_one("#detail-text").render())
+                    self.assertIn("Beta details", detail)
+                    self.assertNotIn("alpha.wav", detail)
+
     async def test_command_menu_has_no_search_field(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
