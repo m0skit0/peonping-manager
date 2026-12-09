@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- Show the application version in the bottom-right corner.
+- Extend notifications to the right edge of the window.
+- Fix pack inventory, activation, and remote sound previews.
+- Update GitHub Actions to Node 24 versions.
+
 ## 0.1.2
 
 - Fix crashes when background updates finish while a dialog is open.
