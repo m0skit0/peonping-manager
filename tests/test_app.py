@@ -858,6 +858,73 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     manage.assert_called_once()
                     self.assertEqual(manage.call_args.args[:2], ("use", "other"))
 
+    async def test_right_click_pack_menu_actions_and_safeguards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            for name in ("base", "other"):
+                directory = data / "packs" / name
+                directory.mkdir(parents=True)
+                (directory / "openpeon.json").write_text('{"categories": {}}')
+            config = data / "config.json"
+            config.write_text('{"default_pack":"base"}')
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            registry = [{"name": "new"}]
+            with patch("peonping_manager.app.load_registry", return_value=(registry, "ok")), \
+                 patch.object(app, "_start_operation") as start:
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    table = app.query_one("#packs", DataTable)
+
+                    async def right_click(name):
+                        row = next(i for i in range(table.row_count)
+                                   if table.coordinate_to_cell_key((i, 0)).row_key.value == name)
+                        table.post_message(Click(table, 2, row + 1, 0, 0, 3, False, False, False,
+                                                 screen_x=2, screen_y=row + 4,
+                                                 style=Style(meta={"row": row, "column": 0})))
+                        await pilot.pause()
+                        self.assertEqual(table.cursor_row, row)
+                        menu = app.screen.query_one("#pack-menu")
+                        self.assertEqual((menu.region.x, menu.region.y), (2, row + 4))
+
+                    await right_click("new")
+                    self.assertFalse(app.screen.query_one("#menu-install").disabled)
+                    self.assertTrue(app.screen.query_one("#menu-uninstall").disabled)
+                    await pilot.click("#menu-install")
+                    await pilot.pause()
+                    start.assert_called_once_with("install", "new")
+                    start.reset_mock()
+
+                    await right_click("new")
+                    await pilot.click("#menu-activate")
+                    await pilot.pause()
+                    self.assertEqual(type(app.screen).__name__, "ConfirmInstallAndActivate")
+                    await pilot.press("escape")
+                    start.assert_not_called()
+
+                    app.pending.append(("install", "new"))
+                    await right_click("new")
+                    for action in ("install", "uninstall", "activate"):
+                        self.assertTrue(app.screen.query_one(f"#menu-{action}").disabled)
+                    await pilot.press("escape")
+                    app.pending.clear()
+
+                    await right_click("base")
+                    self.assertTrue(app.screen.query_one("#menu-uninstall").disabled)
+                    self.assertTrue(app.screen.query_one("#menu-activate").disabled)
+                    await pilot.press("escape")
+
+                    await right_click("other")
+                    await pilot.click("#menu-uninstall")
+                    await pilot.pause()
+                    self.assertEqual(type(app.screen).__name__, "ConfirmRemoval")
+                    await pilot.press("escape")
+                    start.assert_not_called()
+                    await right_click("other")
+                    await pilot.click("#menu-activate")
+                    await pilot.pause()
+                    start.assert_called_once_with("use", "other")
+
     async def test_available_pack_confirmation_installs_then_activates(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)

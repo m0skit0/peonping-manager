@@ -38,6 +38,19 @@ class PackTable(DataTable):
     async def _on_click(self, event: Click) -> None:
         meta = event.style.meta
         row, column = meta.get("row"), meta.get("column")
+        if event.button == 3:
+            if (isinstance(row, int) and 0 <= row < self.row_count
+                    and isinstance(column, int) and column >= 0):
+                self.focus()
+                self.cursor_coordinate = Coordinate(row, column)
+                name = self.coordinate_to_cell_key(self.cursor_coordinate).row_key.value
+                self.app.show_pack_menu(name, event.screen_x, event.screen_y)
+            event.stop()
+            event.prevent_default()
+            return
+        if event.button != 1:
+            event.stop()
+            return
         if (event.chain != 2 and isinstance(row, int) and row >= 0
                 and isinstance(column, int) and column >= 0):
             self.focus()
@@ -46,6 +59,48 @@ class PackTable(DataTable):
             event.stop()
             event.prevent_default()
             return
+
+
+class PackContextMenu(ModalScreen[str | None]):
+    """Actions for the pack under the pointer."""
+
+    CSS = """
+    PackContextMenu { background: transparent; }
+    #pack-menu { layer: overlay; width: 22; height: auto; background: $surface; border: solid $primary; }
+    #pack-menu Button { width: 100%; }
+    """
+    BINDINGS = [Binding("escape", "cancel", "Cancel", show=False)]
+
+    def __init__(self, pack, pending: bool, x: int, y: int):
+        super().__init__()
+        self.pack = pack
+        self.pending = pending
+        self.x = x
+        self.y = y
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="pack-menu"):
+            yield Button("Install", id="menu-install", disabled=self.pending or self.pack.installed)
+            yield Button("Uninstall", id="menu-uninstall",
+                         disabled=self.pending or not self.pack.installed or self.pack.default)
+            yield Button("Activate", id="menu-activate",
+                         disabled=self.pending or self.pack.default
+                         or (not self.pack.installed and not self.pack.registry))
+
+    def on_mount(self) -> None:
+        menu = self.query_one("#pack-menu")
+        menu.styles.offset = (max(0, min(self.x, self.app.size.width - 22)),
+                              max(0, min(self.y, self.app.size.height - 11)))
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id.removeprefix("menu-"))
+
+    def on_click(self, event: Click) -> None:
+        if event.widget is self:
+            self.dismiss(None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
 
 
 class ConfirmRemoval(ModalScreen[bool]):
@@ -493,8 +548,27 @@ class PeonPingApp(App):
         name = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
         return next((pack for pack in self.packs if pack.name == name), None)
 
-    def action_install_pack(self) -> None:
-        pack = self._selected_pack()
+    def show_pack_menu(self, name: str, x: int, y: int) -> None:
+        pack = next((pack for pack in self.packs if pack.name == name), None)
+        if pack is None:
+            return
+
+        def execute(action: str | None) -> None:
+            if action:
+                getattr(self, f"action_{action}_pack")(name)
+
+        self.push_screen(PackContextMenu(pack, self._is_pending(name), x, y), execute)
+
+    def _pack_for_action(self, name: str | None):
+        if name is None:
+            return self._selected_pack()
+        pack = next((pack for pack in self.packs if pack.name == name), None)
+        if pack is None:
+            self._set_status(f"{name} is no longer available.")
+        return pack
+
+    def action_install_pack(self, name: str | None = None) -> None:
+        pack = self._pack_for_action(name)
         if pack:
             if self._is_pending(pack.name):
                 self._set_status(f"{pack.name} already has a queued or running operation.")
@@ -503,8 +577,8 @@ class PeonPingApp(App):
             else:
                 self._start_operation("install", pack.name)
 
-    def action_uninstall_pack(self) -> None:
-        pack = self._selected_pack()
+    def action_uninstall_pack(self, name: str | None = None) -> None:
+        pack = self._pack_for_action(name)
         if not pack:
             return
         if self._is_pending(pack.name):
@@ -519,8 +593,8 @@ class PeonPingApp(App):
                              lambda confirmed: self._start_operation("remove", pack.name)
                              if confirmed else self._set_status("Uninstall cancelled."))
 
-    def action_activate_pack(self) -> None:
-        pack = self._selected_pack()
+    def action_activate_pack(self, name: str | None = None) -> None:
+        pack = self._pack_for_action(name)
         if not pack:
             return
         if self._is_pending(pack.name):
