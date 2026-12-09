@@ -1,6 +1,16 @@
 # Changelog
 
-## 0.1.1 (unreleased)
+## 0.1.2
+
+- Fix crashes when background updates finish while a dialog is open.
+- Fall back to the cached registry when an HTTP response is interrupted.
+- Prevent stale refreshes from overwriting pack operations and keep pack details
+  in sync with the selected row.
+- Add an application screenshot and links to the Peon Ping website.
+- **Compatibility change:** Require Textual 1.0.0 or later (but below 2.0);
+  Textual 0.89.x is no longer supported.
+
+## 0.1.1
 
 - Initial release of the terminal interface for browsing, installing,
   uninstalling, and activating Peon Ping sound packs.
