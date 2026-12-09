@@ -26,8 +26,8 @@ def manage_pack(action: str, name: str, *, data: Path, config: Path,
             raise ValueError("This pack is not installed.")
         if packs[name].draft:
             raise ValueError("Cannot activate an unapproved draft pack.")
-        if packs[name].partial:
-            raise ValueError("Cannot activate an incomplete pack.")
+        if packs[name].partial or not packs[name].sounds:
+            raise ValueError("Cannot activate an incomplete pack or one with no readable sounds.")
         read_json(config)
     else:
         # Refuse to guess the active pack if either config cannot be read.

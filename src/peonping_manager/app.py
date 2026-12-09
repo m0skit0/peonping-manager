@@ -2,6 +2,7 @@
 
 import os
 from collections import deque
+from http.client import HTTPException
 from pathlib import Path
 
 from rich.text import Text
@@ -425,7 +426,7 @@ class PeonPingApp(App):
     def _fetch_remote_sounds(self, source) -> None:
         try:
             sounds = load_remote_sounds(source)
-        except (OSError, ValueError, UnicodeError) as exc:
+        except (OSError, HTTPException, ValueError) as exc:
             self.call_from_thread(self._finish_remote_sounds, source, None, str(exc))
         else:
             self.call_from_thread(self._finish_remote_sounds, source, sounds, None)

@@ -84,11 +84,14 @@ def inventory(data: Path, config_path: Path) -> tuple[dict[str, Pack], dict, lis
         sounds = manifest_sounds(manifest)
         root = directory.resolve()
         def missing(sound: Sound) -> bool:
-            path = (directory / sound.filename).resolve()
+            # Peon looks up bare filenames in sounds/ and other paths at the pack root.
+            base = directory if "/" in sound.filename else directory / "sounds"
+            path = (base / sound.filename).resolve()
             return not path.is_relative_to(root) or not path.is_file()
         packs[directory.name] = Pack(
             name=directory.name,
             display_name=str(manifest.get("display_name") or manifest.get("name") or directory.name),
+            description=str(manifest.get("description") or ""),
             language=str(manifest.get("language") or ""),
             sound_count=len(sounds), installed=True, default=directory.name == default,
             partial=any(missing(s) for s in sounds), draft=bool(manifest.get("x_openpeon_draft")),

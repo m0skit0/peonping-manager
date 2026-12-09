@@ -64,6 +64,24 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("custom", packs)
         self.assertTrue(warnings)
 
+    def test_inventory_accepts_bare_sound_filenames(self):
+        manifest = self.data / "packs/custom/openpeon.json"
+        manifest.write_text(json.dumps({"categories": {"task.complete": {
+            "sounds": [{"file": "a.wav"}, {"file": "sounds/a.wav"}]}}}))
+        packs, _, _ = inventory(self.data, self.data / "config.json")
+        self.assertFalse(packs["custom"].partial)
+
+    def test_merge_preserves_local_description_when_registry_has_none(self):
+        manifest = self.data / "packs/custom/openpeon.json"
+        manifest.write_text('{"description": "Local details"}')
+        packs, _, _ = inventory(self.data, self.data / "config.json")
+        self.assertEqual(packs["custom"].description, "Local details")
+        for item in ({"name": "custom"}, {"name": "custom", "description": ""}):
+            with self.subTest(item=item):
+                self.assertEqual(merge([item], packs)[0].description, "Local details")
+        self.assertEqual(merge([{"name": "custom", "description": "Registry details"}],
+                               packs)[0].description, "Registry details")
+
     def test_registry_cache_offline(self):
         cache = self.root / "cache/registry.json"
         cache.parent.mkdir()

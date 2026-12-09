@@ -99,3 +99,11 @@ class ManageTests(unittest.TestCase):
                    return_value=subprocess.CompletedProcess([], 0, "", "")):
             with self.assertRaisesRegex(ValueError, "not confirmed"):
                 manage_pack("use", "other", **self.args)
+
+    def test_activate_rejects_pack_without_readable_sounds(self):
+        self.make_pack("other")
+        (self.data / "packs/other/openpeon.json").write_text('{"categories": {}}')
+        with patch("peonping_manager.peon_cli.subprocess.run") as run:
+            with self.assertRaisesRegex(ValueError, "no readable sounds"):
+                manage_pack("use", "other", **self.args)
+            run.assert_not_called()

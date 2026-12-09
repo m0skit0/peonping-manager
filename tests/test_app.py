@@ -3,6 +3,7 @@ import shutil
 import tempfile
 import threading
 import unittest
+from http.client import IncompleteRead
 from pathlib import Path
 from unittest.mock import patch
 
@@ -93,7 +94,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                          "preview_sounds": ["preview.wav"], "sound_count": 3}]
             def fetch(source):
                 if source[0] == "owner/beta":
-                    raise OSError("offline")
+                    raise IncompleteRead(b"", 10)
                 return [Sound("task.complete", "done.wav", "Done")]
             app = PeonPingApp(data, config, "/usr/bin/peon")
             with patch("peonping_manager.app.load_registry", return_value=(registry, "ok")), \
@@ -108,6 +109,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     await pilot.pause()
                     await app.workers.wait_for_complete()
                     detail = str(app.query_one("#detail-text").render())
+                    self.assertIn("IncompleteRead", detail)
                     self.assertIn("preview.wav", detail)
                     self.assertIn("incomplete", detail)
                     self.assertIn("3", detail)

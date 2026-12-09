@@ -121,7 +121,7 @@ def merge(registry: list[dict], local: dict[str, Pack]) -> list[Pack]:
         name = item["name"]
         pack = packs.get(name) or Pack(name=name, display_name=str(item.get("display_name") or name))
         pack.registry = item
-        pack.description = str(item.get("description") or "")
+        pack.description = str(item.get("description") or pack.description)
         pack.language = str(item.get("language") or pack.language)
         tags = item.get("tags", [])
         pack.tags = tuple(str(tag) for tag in tags) if isinstance(tags, list) else ()
