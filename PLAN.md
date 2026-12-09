@@ -10,6 +10,7 @@
 The workflow must still be verified on GitHub, including the first tagged release.
 
 - [ ] Review GitHub Actions workflow triggers.
+- [ ] Conduct a code review.
 
 ## Project page
 
