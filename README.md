@@ -1,6 +1,6 @@
 # Peon Ping Manager
 
-A terminal interface for managing Peon Ping sound packs. Browse and filter registry and installed packs, inspect their sounds, and install, uninstall, or activate packs.
+A terminal interface for managing [Peon Ping](https://peonping.com/) sound packs. Browse and filter registry and installed packs, inspect their sounds, and install, uninstall, or activate packs.
 
 The detail pane also shows author, registry-reported size in KiB, and trust tier when available.
 
@@ -8,7 +8,8 @@ The detail pane also shows author, registry-reported size in KiB, and trust tier
 
 ## Install a release
 
-Python 3.11+ and an existing `peon` installation are required.
+Python 3.11+ and an existing `peon` installation are required. See the
+[Peon Ping website](https://peonping.com/) for installation instructions.
 
 Install [pipx](https://pipx.pypa.io/stable/installation/) and download the
 `.whl` file from the desired [GitHub Release](https://github.com/m0skit0/peonping-manager/releases).
