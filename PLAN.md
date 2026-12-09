@@ -1,8 +1,14 @@
 # Peon Ping Manager plan
 
-## Next phase: packaging and GitHub Releases
+## Code review fixes
 
-- [ ] Conduct a code review.
+- [ ] **P1:** Prevent background updates from crashing the application while a confirmation dialog is open by explicitly targeting the main-screen widgets.
+- [ ] **P2:** Align the minimum Textual dependency version with the required click and command-menu APIs, and test the minimum supported version.
+- [ ] **P2:** Handle interrupted HTTP responses, including `http.client.IncompleteRead`, so registry loading falls back to the offline cache instead of crashing.
+- [ ] **P2:** Prevent stale inventory refresh results from overwriting newer state after pack operations.
+- [ ] **P2:** Refresh or clear pack details when installation, removal, or filtering changes the selected row so the details always match the selection.
+
+Add regression coverage alongside each fix.
 
 ## Project page
 
