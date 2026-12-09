@@ -1,8 +1,9 @@
 import json
 import tempfile
 import unittest
+from http.client import IncompleteRead, RemoteDisconnected
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from peonping_manager.catalog import load_registry, merge, parse_registry
 from peonping_manager.local import discover, inventory
@@ -73,6 +74,38 @@ class InventoryTests(unittest.TestCase):
             packs, status = load_registry(cache, opener=offline)
         self.assertEqual(packs[0]["name"], "cached")
         self.assertIn("cached", status)
+
+    def test_interrupted_registry_response_uses_cache_without_overwriting_it(self):
+        cache = self.root / "cache/registry.json"
+        cache.parent.mkdir()
+        cached = b'{"packs":[{"name":"cached"}]}'
+        cache.write_bytes(cached)
+        for error in (IncompleteRead(b'{"packs":[{"name":"partial"}]}', 10),
+                      RemoteDisconnected("connection closed")):
+            with self.subTest(error=type(error).__name__):
+                response = MagicMock()
+                response.__enter__.return_value = response
+                response.read.side_effect = error
+                packs, status = load_registry(cache, opener=lambda *args, **kwargs: response)
+                self.assertEqual([pack["name"] for pack in packs], ["cached"])
+                self.assertIn("Offline: using cached registry", status)
+                self.assertEqual(cache.read_bytes(), cached)
+
+    def test_interrupted_registry_response_without_usable_cache(self):
+        cache = self.root / "cache/registry.json"
+        for cached in (None, b"invalid json"):
+            with self.subTest(cached=cached):
+                if cached is not None:
+                    cache.parent.mkdir(exist_ok=True)
+                    cache.write_bytes(cached)
+                response = MagicMock()
+                response.__enter__.return_value = response
+                response.read.side_effect = IncompleteRead(b'{"packs":[]}', 10)
+                packs, status = load_registry(cache, opener=lambda *args, **kwargs: response)
+                self.assertEqual(packs, [])
+                self.assertIn("Registry unavailable:", status)
+                if cached is not None:
+                    self.assertEqual(cache.read_bytes(), cached)
 
     def test_registry_rejects_bad_names(self):
         packs = parse_registry(b'{"packs":[{"name":"../bad"},{"name":"ok"},{"name":".."}]}')

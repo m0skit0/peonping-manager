@@ -5,6 +5,7 @@ import json
 import os
 import re
 import tempfile
+from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener, urlopen
@@ -95,7 +96,7 @@ def load_registry(cache: Path, *, opener=urlopen) -> tuple[list[dict], str]:
         with opener(REGISTRY_URL, timeout=10) as response:
             raw = response.read()
         packs = parse_registry(raw)
-    except (OSError, ValueError, UnicodeError) as exc:
+    except (OSError, HTTPException, ValueError, UnicodeError) as exc:
         try:
             return parse_registry(cache.read_bytes()), f"Offline: using cached registry ({exc})"
         except (OSError, ValueError, UnicodeError):
