@@ -3,6 +3,7 @@
 import os
 from collections import deque
 from http.client import HTTPException
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from rich.text import Text
@@ -204,7 +205,10 @@ class PeonPingApp(App):
         color: $text;
         text-style: bold;
     }
-    #commands { height: 1; background: $primary; color: $text; }
+    #footer { height: 1; background: $primary; color: $text; }
+    #commands { width: 1fr; }
+    #version { width: auto; padding: 0 1; }
+    ToastRack { scrollbar-size-vertical: 0; }
     """
 
     def __init__(self, data: Path, config: Path, executable: str):
@@ -249,8 +253,14 @@ class PeonPingApp(App):
             with Vertical(id="details"):
                 yield Static("Select a pack to view details.", id="detail-text", markup=False)
         yield Static("Active: loading…", id="active-pack", markup=False)
-        yield Static(" / Search   i Install   u Uninstall   a/Enter Activate   r Refresh   Ctrl+Q Quit",
-                     id="commands", markup=False)
+        try:
+            app_version = version("peonping-manager")
+        except PackageNotFoundError:
+            app_version = "unknown"
+        with Horizontal(id="footer"):
+            yield Static(" / Search   i Install   u Uninstall   a/Enter Activate   r Refresh   Ctrl+Q Quit",
+                         id="commands", markup=False)
+            yield Static(f"v{app_version}", id="version", markup=False)
 
     def on_mount(self) -> None:
         self.main_screen = self.screen

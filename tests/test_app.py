@@ -20,6 +20,30 @@ except ImportError:
 
 @unittest.skipIf(PeonPingApp is None, "Textual is not installed")
 class AppTests(unittest.IsolatedAsyncioTestCase):
+    async def test_notifications_reach_right_edge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            app = PeonPingApp(data, data / "config.json", "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")):
+                async with app.run_test(notifications=True) as pilot:
+                    app.notify("Test notification")
+                    await pilot.pause()
+                    toast = app.screen.query_one("Toast")
+                    self.assertEqual(toast.region.right, app.screen.region.right)
+
+    async def test_version_is_displayed_at_bottom_right(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            app = PeonPingApp(data, data / "config.json", "/usr/bin/peon")
+            with patch("peonping_manager.app.version", return_value="1.2.3"), \
+                 patch("peonping_manager.app.load_registry", return_value=([], "ok")):
+                async with app.run_test() as pilot:
+                    await pilot.pause()
+                    widget = app.query_one("#version")
+                    self.assertIn("v1.2.3", str(widget.render()))
+                    self.assertEqual(widget.region.right, app.screen.region.right)
+                    self.assertEqual(widget.region.bottom, app.screen.region.bottom)
+
     async def test_active_widget_shows_effective_configuration_scope(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
