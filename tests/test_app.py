@@ -476,6 +476,83 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(table.get_cell_at((table.cursor_row, 0)).plain, "pack25")
                     self.assertIn("installed", table.get_cell_at((table.cursor_row, 3)).plain)
 
+    async def test_refresh_cannot_overwrite_pack_operation(self):
+        for finish_refresh_during_operation in (True, False):
+            with self.subTest(during_operation=finish_refresh_during_operation), \
+                 tempfile.TemporaryDirectory() as tmp:
+                data = Path(tmp)
+                (data / "packs").mkdir()
+                config = data / "config.json"
+                config.write_text("{}")
+                app = PeonPingApp(data, config, "/usr/bin/peon")
+                refresh_started, release_refresh = threading.Event(), threading.Event()
+                operation_started, release_operation = threading.Event(), threading.Event()
+                registry = [{"name": "alpha"}]
+                calls = 0
+
+                def load(cache):
+                    nonlocal calls
+                    calls += 1
+                    if calls == 2:
+                        refresh_started.set()
+                        release_refresh.wait(5)
+                    return registry, "ok"
+
+                def install(action, name, **kwargs):
+                    operation_started.set()
+                    release_operation.wait(5)
+                    directory = data / "packs" / name
+                    directory.mkdir()
+                    (directory / "openpeon.json").write_text('{"categories": {}}')
+                    return f"Installed {name}."
+
+                with patch("peonping_manager.app.load_registry", side_effect=load), \
+                     patch("peonping_manager.app.manage_pack", side_effect=install):
+                    try:
+                        async with app.run_test() as pilot:
+                            await app.workers.wait_for_complete()
+                            await pilot.pause()
+                            refresh = app.action_refresh_inventory()
+                            for _ in range(50):
+                                if refresh_started.is_set():
+                                    break
+                                await pilot.pause(0.02)
+                            self.assertTrue(refresh_started.is_set())
+                            table = app.query_one("#packs", DataTable)
+                            table.focus()
+                            await pilot.press("i")
+                            for _ in range(50):
+                                if operation_started.is_set():
+                                    break
+                                await pilot.pause(0.02)
+                            self.assertTrue(operation_started.is_set())
+
+                            if finish_refresh_during_operation:
+                                release_refresh.set()
+                                await refresh.wait()
+                                self.assertTrue(app.busy)
+                                self.assertIn("running", table.get_cell_at((0, 3)).plain)
+                                release_operation.set()
+                            else:
+                                release_operation.set()
+                                for _ in range(100):
+                                    if not app.busy:
+                                        break
+                                    await pilot.pause(0.02)
+                                self.assertFalse(app.busy)
+                                self.assertTrue(app.packs[0].installed)
+                                release_refresh.set()
+                                await refresh.wait()
+
+                            await app.workers.wait_for_complete()
+                            await pilot.pause()
+                            self.assertTrue(app.packs[0].installed)
+                            self.assertIn("installed", table.get_cell_at((0, 3)).plain)
+                            self.assertFalse(app.busy)
+                    finally:
+                        release_refresh.set()
+                        release_operation.set()
+
     async def test_operations_are_queued_and_run_sequentially(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)

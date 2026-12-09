@@ -221,6 +221,7 @@ class PeonPingApp(App):
         self.remote_sounds = {}
         self.remote_errors = {}
         self.remote_loading = set()
+        self.inventory_generation = 0
 
     def get_system_commands(self, screen):
         for command in super().get_system_commands(screen):
@@ -257,7 +258,8 @@ class PeonPingApp(App):
 
     @work(thread=True, exclusive=True, group="inventory")
     def action_refresh_inventory(self) -> None:
-        if self.busy:
+        generation = self.call_from_thread(self._begin_inventory_refresh)
+        if generation is None:
             return
         self.call_from_thread(self._set_status, "Loading registry and local packs…")
         try:
@@ -265,7 +267,7 @@ class PeonPingApp(App):
             cache_root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
             registry, status = load_registry(cache_root / "peonping-manager/registry.json")
             self.call_from_thread(self._apply_inventory, merge(registry, local), config, registry,
-                                  "; ".join([status, *warnings]))
+                                  "; ".join([status, *warnings]), generation)
         except (OSError, ValueError) as exc:
             self.call_from_thread(self._set_status, f"Inventory error: {exc}")
 
@@ -275,7 +277,15 @@ class PeonPingApp(App):
             message += f"\nRunning: {action} {name} | Queued: {len(self.pending)}"
         self.notify(message, severity=severity, timeout=8)
 
-    def _apply_inventory(self, packs, config, registry, status: str) -> None:
+    def _begin_inventory_refresh(self) -> int | None:
+        if self.busy:
+            return None
+        self.inventory_generation += 1
+        return self.inventory_generation
+
+    def _apply_inventory(self, packs, config, registry, status: str, generation: int) -> None:
+        if generation != self.inventory_generation:
+            return
         self.packs = packs
         self.config = config
         self.registry = registry
@@ -528,6 +538,7 @@ class PeonPingApp(App):
             self.busy = False
             return
         self.busy = True
+        self.inventory_generation += 1
         self.current_operation = self.pending.popleft()
         action, name = self.current_operation
         self._update_pack_row(name)
