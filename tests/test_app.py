@@ -146,6 +146,75 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("Beta details", detail)
                     self.assertNotIn("alpha.wav", detail)
 
+    async def test_remote_result_updates_main_screen_while_dialog_is_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            registry = [{"name": "alpha", "source_repo": "owner/alpha", "source_ref": "v1"}]
+            started, release = threading.Event(), threading.Event()
+
+            def fetch(source):
+                started.set()
+                release.wait(5)
+                return [Sound("task.complete", "alpha.wav")]
+
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=(registry, "ok")), \
+                 patch("peonping_manager.app.load_remote_sounds", side_effect=fetch):
+                try:
+                    async with app.run_test() as pilot:
+                        for _ in range(50):
+                            if started.is_set():
+                                break
+                            await pilot.pause(0.02)
+                        self.assertTrue(started.is_set())
+                        await pilot.press("ctrl+q")
+                        self.assertTrue(app.screen.query("#quit-confirm"))
+                        release.set()
+                        await app.workers.wait_for_complete()
+                        await pilot.pause()
+                        self.assertTrue(app.screen.query("#quit-confirm"))
+                        await pilot.press("escape")
+                        self.assertIn("alpha.wav", str(app.query_one("#detail-text").render()))
+                finally:
+                    release.set()
+
+    async def test_inventory_updates_main_screen_while_dialog_is_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text('{"default_pack":"base"}')
+            started, release = threading.Event(), threading.Event()
+
+            def load(cache):
+                started.set()
+                release.wait(5)
+                return [{"name": "alpha"}], "ok"
+
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", side_effect=load):
+                try:
+                    async with app.run_test() as pilot:
+                        for _ in range(50):
+                            if started.is_set():
+                                break
+                            await pilot.pause(0.02)
+                        self.assertTrue(started.is_set())
+                        await pilot.press("ctrl+q")
+                        self.assertTrue(app.screen.query("#quit-confirm"))
+                        release.set()
+                        await app.workers.wait_for_complete()
+                        await pilot.pause()
+                        self.assertTrue(app.screen.query("#quit-confirm"))
+                        await pilot.press("escape")
+                        self.assertEqual(app.query_one("#packs", DataTable).row_count, 1)
+                        self.assertIn("Active: base", str(app.query_one("#active-pack").render()))
+                finally:
+                    release.set()
+
     async def test_command_menu_has_no_search_field(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
@@ -448,6 +517,60 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                         await app.workers.wait_for_complete()
                         self.assertEqual(calls, ["alpha", "beta"])
                         self.assertFalse(app.busy)
+                        self.assertIn("installed", table.get_cell_at((1, 3)).plain)
+                finally:
+                    release.set()
+
+    async def test_queued_operations_finish_while_confirmation_is_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            registry = [{"name": "alpha"}, {"name": "beta"}, {"name": "gamma"}]
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            started, release = threading.Event(), threading.Event()
+            calls = []
+
+            def install(action, name, **kwargs):
+                calls.append(name)
+                if name == "alpha":
+                    started.set()
+                    release.wait(5)
+                directory = data / "packs" / name
+                directory.mkdir()
+                (directory / "openpeon.json").write_text('{"categories": {}}')
+                return f"Installed {name}."
+
+            with patch("peonping_manager.app.load_registry", return_value=(registry, "ok")), \
+                 patch("peonping_manager.app.manage_pack", side_effect=install):
+                try:
+                    async with app.run_test() as pilot:
+                        await app.workers.wait_for_complete()
+                        await pilot.pause()
+                        table = app.query_one("#packs", DataTable)
+                        table.focus()
+                        await pilot.press("i")
+                        for _ in range(50):
+                            if started.is_set():
+                                break
+                            await pilot.pause(0.02)
+                        self.assertTrue(started.is_set())
+                        table.move_cursor(row=1)
+                        await pilot.press("i")
+                        table.move_cursor(row=2)
+                        await pilot.press("enter")
+                        self.assertTrue(app.screen.query("#install-confirm"))
+                        release.set()
+                        for _ in range(100):
+                            if not app.busy:
+                                break
+                            await pilot.pause(0.02)
+                        self.assertFalse(app.busy)
+                        self.assertEqual(calls, ["alpha", "beta"])
+                        self.assertTrue(app.screen.query("#install-confirm"))
+                        await pilot.press("escape")
+                        self.assertIn("installed", table.get_cell_at((0, 3)).plain)
                         self.assertIn("installed", table.get_cell_at((1, 3)).plain)
                 finally:
                     release.set()

@@ -251,7 +251,8 @@ class PeonPingApp(App):
                      id="commands", markup=False)
 
     def on_mount(self) -> None:
-        self.query_one("#packs", DataTable).add_columns("Pack", "Language", "Sounds", "Status")
+        self.main_screen = self.screen
+        self.main_screen.query_one("#packs", DataTable).add_columns("Pack", "Language", "Sounds", "Status")
         self.action_refresh_inventory()
 
     @work(thread=True, exclusive=True, group="inventory")
@@ -284,7 +285,7 @@ class PeonPingApp(App):
         self._render_packs()
 
     def _render_packs(self) -> None:
-        table = self.query_one("#packs", DataTable)
+        table = self.main_screen.query_one("#packs", DataTable)
         scroll_y = table.scroll_y
         selected = (table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
                     if table.row_count else None)
@@ -298,12 +299,12 @@ class PeonPingApp(App):
         if selected in visible:
             table.move_cursor(row=visible.index(selected))
             table.call_after_refresh(table.scroll_to, y=scroll_y, animate=False, force=True)
-        self.query_one("#detail-text", Static).update("Select a pack to view details.")
+        self.main_screen.query_one("#detail-text", Static).update("Select a pack to view details.")
 
     def _matches_filters(self, pack) -> bool:
-        query = self.query_one("#search", Input).value.casefold().strip()
-        language = self.query_one("#language", Input).value.casefold().strip()
-        status = self.query_one("#pack-status", Select).value
+        query = self.main_screen.query_one("#search", Input).value.casefold().strip()
+        language = self.main_screen.query_one("#language", Input).value.casefold().strip()
+        status = self.main_screen.query_one("#pack-status", Select).value
         text = " ".join((pack.name, pack.display_name, pack.description, *pack.tags)).casefold()
         languages = [value.strip().casefold() for value in pack.language.split(",")]
         return (query in text
@@ -372,7 +373,7 @@ class PeonPingApp(App):
                         self._fetch_remote_sounds(source)
         if self._playback_may_vary():
             lines.extend(["", "Playback may use another pack due to rotation or bindings."])
-        self.query_one("#detail-text", Static).update("\n".join(lines))
+        self.main_screen.query_one("#detail-text", Static).update("\n".join(lines))
 
     @staticmethod
     def _registry_metadata(registry):
@@ -417,7 +418,7 @@ class PeonPingApp(App):
             self.remote_errors[source] = error
         else:
             self.remote_sounds[source] = sounds
-        table = self.query_one("#packs", DataTable)
+        table = self.main_screen.query_one("#packs", DataTable)
         if not table.row_count:
             return
         name = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
@@ -440,11 +441,11 @@ class PeonPingApp(App):
         project_config = self.cwd / ".claude/hooks/peon-ping/config.json"
         scope = ("project-local" if os.path.abspath(self.config_path) == os.path.abspath(project_config)
                  else "global")
-        self.query_one("#active-pack", Static).update(
+        self.main_screen.query_one("#active-pack", Static).update(
             f"Active: {name}{suffix}\nConfig ({scope}): {self.config_path}")
 
     def action_search(self) -> None:
-        self.query_one("#search", Input).focus()
+        self.main_screen.query_one("#search", Input).focus()
 
     def action_confirm_quit(self) -> None:
         if isinstance(self.screen, ConfirmQuit):
@@ -456,7 +457,7 @@ class PeonPingApp(App):
             self.push_screen(CommandMenu(id="--command-palette"))
 
     def _selected_pack(self):
-        table = self.query_one("#packs", DataTable)
+        table = self.main_screen.query_one("#packs", DataTable)
         if not table.row_count:
             self._set_status("No pack selected.")
             return None
@@ -567,7 +568,7 @@ class PeonPingApp(App):
         self._update_pack_row(name)
         for changed in previous_active.symmetric_difference({p.name for p in self.packs if p.default}) - {name}:
             self._update_pack_row(changed)
-        table = self.query_one("#packs", DataTable)
+        table = self.main_screen.query_one("#packs", DataTable)
         selected = self._selected_pack() if table.row_count else None
         if selected and selected.name == name:
             self._show_pack_details(selected)
@@ -578,7 +579,7 @@ class PeonPingApp(App):
             self.busy = False
 
     def _update_pack_row(self, name: str) -> None:
-        table = self.query_one("#packs", DataTable)
+        table = self.main_screen.query_one("#packs", DataTable)
         pack = next((p for p in self.packs if p.name == name), None)
         visible = any(key.value == name for key in table.rows)
         matches = pack is not None and self._matches_filters(pack)
