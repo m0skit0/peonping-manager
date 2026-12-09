@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "peonping-manager"
-version = "0.2.0"
+version = "0.3.0"
 description = "A terminal interface for Peon Ping sound packs"
 readme = "README.md"
 license = "GPL-3.0-only"

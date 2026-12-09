@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - Add a searchable tag filter, normalizing registry and local tags to lowercase kebab-case.
 - Add `c` to clear the tag filter.
+- Add a right-click menu for pack actions.
+- Install available packs on double-click.
 
 ## 0.2.0
 
