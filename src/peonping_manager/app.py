@@ -33,7 +33,7 @@ class PackSearch(Input):
 
 
 class PackTable(DataTable):
-    """Select on a single click; activate only on a double click or Enter."""
+    """Select on a single click; install or activate on a double click."""
 
     async def _on_click(self, event: Click) -> None:
         meta = event.style.meta
@@ -50,6 +50,20 @@ class PackTable(DataTable):
             return
         if event.button != 1:
             event.stop()
+            return
+        if (event.chain == 2 and isinstance(row, int) and 0 <= row < self.row_count
+                and isinstance(column, int) and column >= 0):
+            self.focus()
+            self.cursor_coordinate = Coordinate(row, column)
+            name = self.coordinate_to_cell_key(self.cursor_coordinate).row_key.value
+            pack = next((pack for pack in self.app.packs if pack.name == name), None)
+            if pack:
+                if pack.installed:
+                    self.app.action_activate_pack(name)
+                else:
+                    self.app.action_install_pack(name)
+            event.stop()
+            event.prevent_default()
             return
         if (event.chain != 2 and isinstance(row, int) and row >= 0
                 and isinstance(column, int) and column >= 0):

@@ -925,6 +925,31 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     await pilot.pause()
                     start.assert_called_once_with("use", "other")
 
+    async def test_double_click_available_pack_only_installs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            directory = data / "packs" / "base"
+            directory.mkdir(parents=True)
+            (directory / "openpeon.json").write_text('{"categories": {}}')
+            config = data / "config.json"
+            config.write_text('{"default_pack":"base"}')
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry",
+                       return_value=([{"name": "new"}], "ok")), \
+                 patch.object(app, "_start_operation") as start:
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    table = app.query_one("#packs", DataTable)
+                    row = next(i for i in range(table.row_count)
+                               if table.coordinate_to_cell_key((i, 0)).row_key.value == "new")
+                    table.post_message(Click(table, 2, row + 1, 0, 0, 1, False, False, False,
+                                             style=Style(meta={"row": row, "column": 0}), chain=2))
+                    await pilot.pause()
+                    self.assertEqual(table.cursor_row, row)
+                    start.assert_called_once_with("install", "new")
+                    self.assertEqual(app.screen, app.main_screen)
+
     async def test_available_pack_confirmation_installs_then_activates(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)

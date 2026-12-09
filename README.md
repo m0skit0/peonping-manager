@@ -59,7 +59,7 @@ Installed pack details come from the local manifest. For available packs, sound 
 
 If retrieval fails, the detail pane shows any registry preview filenames and count; the preview may be incomplete. Refresh the inventory to retry failed requests.
 
-Press `a` or Enter, or double-click an installed pack, to set it as the default (shown as active in the pack list and the bar below it). A single click only selects the pack.
+Press `a` or Enter, or double-click an installed pack, to set it as the default (shown as active in the pack list and the bar below it). Double-clicking an uninstalled pack installs it without activating it. A single click only selects the pack.
 
 For an available pack, confirm to install it first and then activate it; activation is skipped if installation fails. Rotation, session overrides, and bindings can still select a different pack for playback; activation does not change those settings.
 
