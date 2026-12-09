@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add a searchable tag filter, normalizing registry and local tags to lowercase kebab-case.
+- Add `c` to clear the tag filter.
+
 ## 0.2.0
 
 - Show the application version in the bottom-right corner.

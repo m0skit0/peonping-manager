@@ -13,7 +13,7 @@ try:
     from peonping_manager.app import PeonPingApp
     from rich.style import Style
     from textual.events import Click
-    from textual.widgets import DataTable, Input, Select
+    from textual.widgets import DataTable, Input, OptionList, Select
 except ImportError:
     PeonPingApp = None
 
@@ -400,6 +400,84 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     app.query_one("#search", Input).value = "spanish"
                     await pilot.pause()
                     self.assertEqual(table.row_count, 0)
+
+    async def test_searchable_tag_dropdown_and_combined_filters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            registry = [{"name": "alpha", "language": "en", "tags": ["Sci Fi", "OVERWATCH"]},
+                        {"name": "beta", "language": "es", "tags": ["sci_fi"]},
+                        {"name": "gamma", "language": "en", "tags": ["Fantasy"]}]
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=(registry, "ok")):
+                async with app.run_test(size=(120, 40)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    await pilot.click("#tag-filter")
+                    await pilot.press("s", "c", "i")
+                    await pilot.pause()
+                    options = app.screen.query_one("#tag-options", OptionList)
+                    self.assertEqual(options.option_count, 2)
+                    self.assertEqual(str(options.get_option_at_index(1).prompt), "sci-fi")
+                    await pilot.press("enter")
+                    await pilot.pause()
+                    table = app.query_one("#packs", DataTable)
+                    self.assertEqual(app.selected_tag, "sci-fi")
+                    self.assertEqual(table.row_count, 2)
+                    app._apply_inventory(app.packs, app.config, registry, "ok",
+                                         app.inventory_generation)
+                    self.assertEqual(app.selected_tag, "sci-fi")
+                    app.query_one("#language", Input).value = "en"
+                    await pilot.pause()
+                    self.assertEqual(table.row_count, 1)
+                    self.assertEqual(table.get_cell_at((0, 0)).plain, "alpha")
+                    app.query_one("#search", Input).value = "gamma"
+                    await pilot.pause()
+                    self.assertEqual(table.row_count, 0)
+                    await pilot.click("#tag-filter")
+                    await pilot.press("down", "enter")
+                    await pilot.pause()
+                    self.assertEqual(app.selected_tag, "")
+                    self.assertEqual(table.row_count, 1)
+
+                    await pilot.click("#tag-filter")
+                    await pilot.press("z", "z", "z", "enter")
+                    self.assertEqual(len(app.screen_stack), 2)
+                    await pilot.press("escape")
+                    self.assertEqual(app.selected_tag, "")
+
+    async def test_clear_tag_shortcut_preserves_other_filters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            registry = [{"name": "alpha", "tags": ["sci-fi"]},
+                        {"name": "beta", "tags": ["fantasy"]}]
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=(registry, "ok")):
+                async with app.run_test(size=(120, 40)) as pilot:
+                    await app.workers.wait_for_complete()
+                    app._select_tag("sci-fi")
+                    search = app.query_one("#search", Input)
+                    search.value = "beta"
+                    search.focus()
+                    await pilot.pause()
+                    table = app.query_one("#packs", DataTable)
+                    self.assertEqual(table.row_count, 0)
+                    await pilot.press("c")
+                    self.assertEqual(search.value, "betac")
+                    search.value = "beta"
+                    table.focus()
+                    await pilot.press("c")
+                    await pilot.pause()
+                    self.assertEqual(app.selected_tag, "")
+                    self.assertEqual(search.value, "beta")
+                    self.assertEqual(table.row_count, 1)
+                    self.assertEqual(table.get_cell_at((0, 0)).plain, "beta")
+                    self.assertIn("All tags", str(app.query_one("#tag-filter").label))
 
     async def test_details_follow_selection_when_filters_change(self):
         with tempfile.TemporaryDirectory() as tmp:

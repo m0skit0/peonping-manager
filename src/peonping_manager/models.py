@@ -1,6 +1,21 @@
 """Read-only inventory models."""
 
 from dataclasses import dataclass, field
+import re
+
+
+def normalize_tags(tags) -> tuple[str, ...]:
+    """Normalize and deduplicate tag metadata without changing its source."""
+    if not isinstance(tags, (list, tuple)):
+        return ()
+    result = []
+    for tag in tags:
+        if not isinstance(tag, str):
+            continue
+        normalized = re.sub(r"[\W_]+", "-", tag.casefold(), flags=re.UNICODE).strip("-")
+        if normalized and normalized not in result:
+            result.append(normalized)
+    return tuple(result)
 
 
 @dataclass(frozen=True)

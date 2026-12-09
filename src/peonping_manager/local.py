@@ -5,7 +5,7 @@ import os
 import shutil
 from pathlib import Path
 
-from .models import Pack, Sound
+from .models import Pack, Sound, normalize_tags
 
 
 def discover(peon_dir: Path | None = None, *, cwd: Path | None = None,
@@ -93,6 +93,7 @@ def inventory(data: Path, config_path: Path) -> tuple[dict[str, Pack], dict, lis
             display_name=str(manifest.get("display_name") or manifest.get("name") or directory.name),
             description=str(manifest.get("description") or ""),
             language=str(manifest.get("language") or ""),
+            tags=normalize_tags(manifest.get("tags")),
             sound_count=len(sounds), installed=True, default=directory.name == default,
             partial=any(missing(s) for s in sounds), draft=bool(manifest.get("x_openpeon_draft")),
             sounds=sounds,

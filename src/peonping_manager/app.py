@@ -14,11 +14,12 @@ from textual.containers import Horizontal, Vertical
 from textual.coordinate import Coordinate
 from textual.events import Click, Key
 from textual.screen import ModalScreen
-from textual.widgets import Button, DataTable, Header, Input, Select, Static
+from textual.widgets import Button, DataTable, Header, Input, OptionList, Select, Static
 from textual import work
 
 from .catalog import load_registry, load_remote_sounds, manifest_source, merge
 from .local import inventory
+from .models import normalize_tags
 from .peon_cli import manage_pack
 
 
@@ -30,6 +31,74 @@ class PackSearch(Input):
             self.app.query_one("#packs", DataTable).focus()
             event.stop()
             event.prevent_default()
+
+
+class TagSearch(Input):
+    """Allow moving from the tag search into its results."""
+
+    def on_key(self, event: Key) -> None:
+        if event.key == "down":
+            self.screen.query_one("#tag-options", OptionList).focus()
+            event.stop()
+            event.prevent_default()
+
+
+class TagDropdown(ModalScreen[str | None]):
+    """Searchable, single-select tag dropdown anchored to its button."""
+
+    CSS = """
+    TagDropdown { background: transparent; layers: base overlay; }
+    #tag-dropdown {
+        layer: overlay; width: 30; height: 15; background: $surface;
+        border: solid $primary;
+    }
+    #tag-options { height: 1fr; }
+    """
+    BINDINGS = [Binding("escape", "cancel", "Cancel", show=False)]
+
+    def __init__(self, tags: list[str], x: int, y: int):
+        super().__init__()
+        self.tags = tags
+        self.x, self.y = x, y
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="tag-dropdown"):
+            yield TagSearch(placeholder="Search tags", id="tag-search")
+            yield OptionList(id="tag-options")
+
+    def on_mount(self) -> None:
+        dropdown = self.query_one("#tag-dropdown")
+        dropdown.styles.offset = (max(0, min(self.x, self.app.size.width - 30)),
+                                  max(0, min(self.y, self.app.size.height - 15)))
+        self._update_options("")
+        self.query_one("#tag-search", Input).focus()
+
+    def _update_options(self, query: str) -> None:
+        options = self.query_one("#tag-options", OptionList)
+        options.clear_options()
+        options.add_option("All tags")
+        normalized = normalize_tags([query])
+        term = normalized[0] if normalized else ""
+        options.add_options(tag for tag in self.tags if term in tag)
+        options.highlighted = 0
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        self._update_options(event.value)
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        options = self.query_one("#tag-options", OptionList)
+        if options.option_count > 1:
+            self.dismiss(str(options.get_option_at_index(1).prompt))
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        self.dismiss("" if event.option_index == 0 else str(event.option.prompt))
+
+    def on_click(self, event: Click) -> None:
+        if event.widget is self:
+            self.dismiss(None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
 
 
 class PackTable(DataTable):
@@ -250,6 +319,7 @@ class PeonPingApp(App):
     TITLE = "Peon Ping Manager"
     BINDINGS = [
         Binding("/", "search", "Search"),
+        Binding("c", "clear_tag", "Clear tag"),
         Binding("r", "refresh_inventory", "Refresh"),
         Binding("i", "install_pack", "Install"),
         Binding("u", "uninstall_pack", "Uninstall"),
@@ -261,6 +331,7 @@ class PeonPingApp(App):
     #search { border-left: none; }
     #search { width: 1fr; }
     #language { width: 24; }
+    #tag-filter { width: 20; min-width: 12; }
     #pack-status { width: 20; }
     #pack-status SelectCurrent { border-right: none; }
     #content { height: 1fr; }
@@ -296,6 +367,7 @@ class PeonPingApp(App):
         self.remote_errors = {}
         self.remote_loading = set()
         self.inventory_generation = 0
+        self.selected_tag = ""
 
     def get_system_commands(self, screen):
         for command in super().get_system_commands(screen):
@@ -314,6 +386,7 @@ class PeonPingApp(App):
         with Horizontal(id="filters"):
             yield PackSearch(placeholder="Filter packs by name, description or tag", id="search")
             yield PackSearch(placeholder="Language (e.g. en)", id="language")
+            yield Button("All tags ▾", id="tag-filter")
             yield Select([("All packs", "all"), ("Installed", "installed"),
                           ("Available", "available")], value="all", allow_blank=False,
                          id="pack-status")
@@ -327,7 +400,7 @@ class PeonPingApp(App):
         except PackageNotFoundError:
             app_version = "unknown"
         with Horizontal(id="footer"):
-            yield Static(" / Search   i Install   u Uninstall   a/Enter Activate   r Refresh   Ctrl+Q Quit",
+            yield Static(" / Search   c Clear tag   i Install   u Uninstall   a/Enter Activate   r Refresh   Ctrl+Q Quit",
                          id="commands", markup=False)
             yield Static(f"v{app_version}", id="version", markup=False)
 
@@ -369,6 +442,10 @@ class PeonPingApp(App):
         self.packs = packs
         self.config = config
         self.registry = registry
+        tags = {tag for pack in packs for tag in pack.tags}
+        if self.selected_tag not in tags:
+            self.selected_tag = ""
+        self._update_tag_button()
         self.remote_errors.clear()
         self._update_active_pack()
         self._set_status(status)
@@ -398,6 +475,7 @@ class PeonPingApp(App):
         text = " ".join((pack.name, pack.display_name, pack.description, *pack.tags)).casefold()
         languages = [value.strip().casefold() for value in pack.language.split(",")]
         return (query in text
+                and (not self.selected_tag or self.selected_tag in pack.tags)
                 and (not language or any(value == language or value.startswith(language + "-")
                                          for value in languages))
                 and (status != "installed" or pack.installed)
@@ -423,6 +501,26 @@ class PeonPingApp(App):
     def on_select_changed(self, event: Select.Changed) -> None:
         if event.select.id == "pack-status":
             self._render_packs()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id != "tag-filter":
+            return
+        tags = sorted({tag for pack in self.packs for tag in pack.tags})
+        region = event.button.region
+        self.push_screen(TagDropdown(tags, region.x, region.bottom), self._select_tag)
+
+    def _select_tag(self, tag: str | None) -> None:
+        if tag is not None:
+            self.selected_tag = tag
+            self._update_tag_button()
+            self._render_packs()
+
+    def action_clear_tag(self) -> None:
+        if self.screen is self.main_screen:
+            self._select_tag("")
+
+    def _update_tag_button(self) -> None:
+        self.main_screen.query_one("#tag-filter", Button).label = f"{self.selected_tag or 'All tags'} ▾"
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         self._sync_pack_details()

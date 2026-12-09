@@ -11,7 +11,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener, urlopen
 
 from .local import manifest_sounds
-from .models import Pack
+from .models import Pack, normalize_tags
 
 REGISTRY_URL = "https://peonping.github.io/registry/index.json"
 SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -123,8 +123,7 @@ def merge(registry: list[dict], local: dict[str, Pack]) -> list[Pack]:
         pack.registry = item
         pack.description = str(item.get("description") or pack.description)
         pack.language = str(item.get("language") or pack.language)
-        tags = item.get("tags", [])
-        pack.tags = tuple(str(tag) for tag in tags) if isinstance(tags, list) else ()
+        pack.tags = normalize_tags((*pack.tags, *normalize_tags(item.get("tags"))))
         if not pack.installed:
             count = item.get("sound_count")
             pack.sound_count = count if isinstance(count, int) else None

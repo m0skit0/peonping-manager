@@ -82,6 +82,14 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(merge([{"name": "custom", "description": "Registry details"}],
                                packs)[0].description, "Registry details")
 
+    def test_tags_are_normalized_and_merged(self):
+        manifest = self.data / "packs/custom/openpeon.json"
+        manifest.write_text(json.dumps({"tags": ["Sci Fi", "OVER_WATCH", "", 42]}))
+        packs, _, _ = inventory(self.data, self.data / "config.json")
+        self.assertEqual(packs["custom"].tags, ("sci-fi", "over-watch"))
+        merged = merge([{"name": "custom", "tags": ["SCI-FI", "  Voice  Acting ", None]}], packs)
+        self.assertEqual(merged[0].tags, ("sci-fi", "over-watch", "voice-acting"))
+
     def test_registry_cache_offline(self):
         cache = self.root / "cache/registry.json"
         cache.parent.mkdir()
