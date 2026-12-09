@@ -1,11 +1,5 @@
 # Peon Ping Manager plan
 
-## Code review fixes
-
-- [ ] **P2:** Refresh or clear pack details when installation, removal, or filtering changes the selected row so the details always match the selection.
-
-Add regression coverage alongside each fix.
-
 ## Project page
 
 - [ ] Add screenshots to the GitHub project page.

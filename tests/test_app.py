@@ -1,4 +1,5 @@
 import json
+import shutil
 import tempfile
 import threading
 import unittest
@@ -373,6 +374,112 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     app.query_one("#search", Input).value = "spanish"
                     await pilot.pause()
                     self.assertEqual(table.row_count, 0)
+
+    async def test_details_follow_selection_when_filters_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            registry = [{"name": "alpha", "description": "Alpha details"},
+                        {"name": "beta", "description": "Beta details"}]
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=(registry, "ok")):
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    table = app.query_one("#packs", DataTable)
+                    table.move_cursor(row=1)
+                    await pilot.pause()
+                    self.assertIn("Beta details", str(app.query_one("#detail-text").render()))
+
+                    search = app.query_one("#search", Input)
+                    search.value = "alpha"
+                    await pilot.pause()
+                    self.assertEqual(table.get_cell_at((table.cursor_row, 0)).plain, "alpha")
+                    self.assertIn("Alpha details", str(app.query_one("#detail-text").render()))
+
+                    search.value = "not found"
+                    await pilot.pause()
+                    self.assertEqual(table.row_count, 0)
+                    self.assertIn("Select a pack", str(app.query_one("#detail-text").render()))
+
+                    search.value = ""
+                    await pilot.pause()
+                    selected = table.get_cell_at((table.cursor_row, 0)).plain
+                    self.assertIn(f"{selected.title()} details", str(app.query_one("#detail-text").render()))
+
+    async def test_details_follow_selection_after_filtered_install(self):
+        for remaining in (True, False):
+            with self.subTest(remaining=remaining), tempfile.TemporaryDirectory() as tmp:
+                data = Path(tmp)
+                (data / "packs").mkdir()
+                config = data / "config.json"
+                config.write_text("{}")
+                registry = [{"name": "alpha", "description": "Alpha details"}]
+                if remaining:
+                    registry.append({"name": "beta", "description": "Beta details"})
+                app = PeonPingApp(data, config, "/usr/bin/peon")
+
+                def install(action, name, **kwargs):
+                    directory = data / "packs" / name
+                    directory.mkdir()
+                    (directory / "openpeon.json").write_text('{"categories": {}}')
+                    return f"Installed {name}."
+
+                with patch("peonping_manager.app.load_registry", return_value=(registry, "ok")), \
+                     patch("peonping_manager.app.manage_pack", side_effect=install):
+                    async with app.run_test() as pilot:
+                        await app.workers.wait_for_complete()
+                        app.query_one("#pack-status", Select).value = "available"
+                        await pilot.pause()
+                        table = app.query_one("#packs", DataTable)
+                        table.focus()
+                        await pilot.press("i")
+                        await app.workers.wait_for_complete()
+                        await pilot.pause()
+                        detail = str(app.query_one("#detail-text").render())
+                        if remaining:
+                            self.assertEqual(table.get_cell_at((table.cursor_row, 0)).plain, "beta")
+                            self.assertIn("Beta details", detail)
+                        else:
+                            self.assertEqual(table.row_count, 0)
+                            self.assertIn("Select a pack", detail)
+                        self.assertNotIn("Alpha details", detail)
+
+    async def test_details_follow_selection_after_uninstall(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            for name in ("alpha", "beta", "gamma"):
+                directory = data / "packs" / name
+                directory.mkdir(parents=True)
+                (directory / "openpeon.json").write_text(json.dumps({
+                    "display_name": f"{name.title()} pack", "categories": {}}))
+            config = data / "config.json"
+            config.write_text('{"default_pack":"alpha"}')
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+
+            def remove(action, name, **kwargs):
+                shutil.rmtree(data / "packs" / name)
+                return f"Uninstalled {name}."
+
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")), \
+                 patch("peonping_manager.app.manage_pack", side_effect=remove):
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    table = app.query_one("#packs", DataTable)
+                    table.focus()
+                    table.move_cursor(row=1)
+                    await pilot.pause()
+                    self.assertIn("Beta pack", str(app.query_one("#detail-text").render()))
+                    await pilot.press("u", "right", "enter")
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    self.assertEqual(table.get_cell_at((table.cursor_row, 0)).plain, "gamma")
+                    detail = str(app.query_one("#detail-text").render())
+                    self.assertIn("Gamma pack", detail)
+                    self.assertNotIn("Beta pack", detail)
 
     async def test_uninstall_requires_confirmation(self):
         with tempfile.TemporaryDirectory() as tmp:

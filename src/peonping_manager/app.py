@@ -309,7 +309,7 @@ class PeonPingApp(App):
         if selected in visible:
             table.move_cursor(row=visible.index(selected))
             table.call_after_refresh(table.scroll_to, y=scroll_y, animate=False, force=True)
-        self.main_screen.query_one("#detail-text", Static).update("Select a pack to view details.")
+        self._sync_pack_details()
 
     def _matches_filters(self, pack) -> bool:
         query = self.main_screen.query_one("#search", Input).value.casefold().strip()
@@ -345,13 +345,21 @@ class PeonPingApp(App):
             self._render_packs()
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
-        pack = next((p for p in self.packs if p.name == str(event.row_key.value)), None)
-        if not pack:
-            return
-        self._show_pack_details(pack)
+        self._sync_pack_details()
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         self.action_activate_pack()
+
+    def _sync_pack_details(self) -> None:
+        table = self.main_screen.query_one("#packs", DataTable)
+        pack = None
+        if table.row_count:
+            name = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
+            pack = next((p for p in self.packs if p.name == name), None)
+        if pack is None:
+            self.main_screen.query_one("#detail-text", Static).update("Select a pack to view details.")
+        else:
+            self._show_pack_details(pack)
 
     def _show_pack_details(self, pack) -> None:
         lines = [pack.display_name, pack.name, "", pack.description or "No description available."]
@@ -579,10 +587,7 @@ class PeonPingApp(App):
         self._update_pack_row(name)
         for changed in previous_active.symmetric_difference({p.name for p in self.packs if p.default}) - {name}:
             self._update_pack_row(changed)
-        table = self.main_screen.query_one("#packs", DataTable)
-        selected = self._selected_pack() if table.row_count else None
-        if selected and selected.name == name:
-            self._show_pack_details(selected)
+        self._sync_pack_details()
         self._set_status(message)
         if self.pending:
             self._run_next()
