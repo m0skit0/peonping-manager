@@ -9,6 +9,8 @@
 
 The workflow must still be verified on GitHub, including the first tagged release.
 
+- [ ] Review GitHub Actions workflow triggers.
+
 ## Project page
 
 - [ ] Add screenshots to the GitHub project page.
