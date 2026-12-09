@@ -2,7 +2,6 @@
 
 ## Project page
 
-- [ ] Add screenshots to the GitHub project page.
 - [ ] Add links to the Peon Ping website in the README.
 
 ## Outside the first release

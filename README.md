@@ -4,6 +4,8 @@ A terminal interface for managing Peon Ping sound packs. Browse and filter regis
 
 The detail pane also shows author, registry-reported size in KiB, and trust tier when available.
 
+![Peon Ping Manager showing installed sound packs and pack details](assets/peonping-manager.png)
+
 ## Install a release
 
 Python 3.11+ and an existing `peon` installation are required.
