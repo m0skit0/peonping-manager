@@ -11,4 +11,3 @@ Per-sound installation or removal, per-sound enable/disable, audio playback/prev
 
 - Group packs by theme (for example, Overwatch).
 - Add volume controls.
-- Add an install script that can be run with a `curl | bash` one-liner.

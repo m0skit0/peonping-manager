@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add a `curl | bash` installer for the latest stable GitHub release.
+
 ## 0.3.0
 
 - Add a searchable tag filter, normalizing registry and local tags to lowercase kebab-case.

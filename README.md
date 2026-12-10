@@ -11,7 +11,18 @@ The detail pane also shows author, registry-reported size in KiB, and trust tier
 Python 3.11+ and an existing `peon` installation are required. See the
 [Peon Ping website](https://peonping.com/) for installation instructions.
 
-Install [pipx](https://pipx.pypa.io/stable/installation/) and download the
+With `curl` and [pipx](https://pipx.pypa.io/stable/installation/) installed,
+install or upgrade to the latest stable GitHub release:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/m0skit0/peonping-manager/main/install.sh | bash
+```
+
+The script uses `pipx install --force` and does not install Peon Ping itself.
+You can inspect `install.sh` before running it. If the command is not found
+after installation, run `pipx ensurepath` and restart your shell.
+
+Alternatively, download the
 `.whl` file from the desired [GitHub Release](https://github.com/m0skit0/peonping-manager/releases).
 
 Then install and run it:
