@@ -78,6 +78,12 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(app.screen.query_one("#volume-slider").value, 0)
                     await pilot.click("#volume-slider", offset=(10, 0))
                     self.assertEqual(app.screen.query_one("#volume-slider").value, 50)
+                    await pilot.mouse_down("#volume-slider", offset=(10, 0))
+                    await pilot.hover("#volume-slider", offset=(16, 0))
+                    self.assertEqual(app.screen.query_one("#volume-slider").value, 80)
+                    await pilot.mouse_up("#volume-slider", offset=(16, 0))
+                    await pilot.hover("#volume-slider", offset=(2, 0))
+                    self.assertEqual(app.screen.query_one("#volume-slider").value, 80)
                     await pilot.press("escape")
                     volume.assert_called_once()
 

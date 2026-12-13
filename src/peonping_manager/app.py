@@ -13,7 +13,7 @@ from textual.binding import Binding
 from textual.command import CommandInput, CommandPalette
 from textual.containers import Horizontal, Vertical
 from textual.coordinate import Coordinate
-from textual.events import Click, Key
+from textual.events import Click, Key, MouseDown, MouseMove, MouseUp
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Header, Input, OptionList, Select, Static
 from textual import work
@@ -349,6 +349,7 @@ class VolumeSlider(Static):
     def __init__(self, value: int):
         super().__init__(id="volume-slider")
         self.value = value
+        self.dragging = False
 
     def on_mount(self) -> None:
         self._render_value()
@@ -364,9 +365,28 @@ class VolumeSlider(Static):
     def action_adjust(self, delta: int) -> None:
         self.action_set_value(self.value + delta)
 
-    def on_click(self, event: Click) -> None:
+    def on_mouse_down(self, event: MouseDown) -> None:
+        if event.button != 1:
+            return
         self.focus()
+        self.dragging = True
+        self.capture_mouse()
         self.action_set_value(max(0, min(20, event.x)) * 5)
+        event.stop()
+
+    def on_mouse_move(self, event: MouseMove) -> None:
+        if self.dragging:
+            self.action_set_value(max(0, min(20, event.x)) * 5)
+            event.stop()
+
+    def on_mouse_up(self, event: MouseUp) -> None:
+        if self.dragging and event.button == 1:
+            self.action_set_value(max(0, min(20, event.x)) * 5)
+            self.dragging = False
+            self.release_mouse()
+            event.stop()
+
+    def on_click(self, event: Click) -> None:
         event.stop()
 
 
@@ -388,7 +408,7 @@ class VolumeScreen(ModalScreen[int | None]):
     def compose(self) -> ComposeResult:
         with Vertical(id="volume-box"):
             yield Static(f"Global volume (all packs)\nConfig ({self.scope}): {self.config_path}\n"
-                         "Click the slider or use left/right arrows (5%); Home/End set the limits.",
+                         "Click or drag the slider, or use left/right arrows (5%); Home/End set the limits.",
                          markup=False)
             yield VolumeSlider(self.value)
             with Horizontal(id="volume-buttons"):

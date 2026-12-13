@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Support dragging the global volume slider.
 - Add a Global volume slider to the main menu.
 - Move the bottom-bar shortcut list to Help in the main menu, also available with `?` or `F1`.
 - Enable queuing activation or uninstall from the pack menu during installation.
