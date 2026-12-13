@@ -323,7 +323,7 @@ class HelpScreen(ModalScreen[None]):
                 "r  Refresh inventory\n"
                 "? / F1  Show help\n"
                 "Ctrl+Q  Quit\n\n"
-                "Use the bottom-bar − and + buttons to adjust volume by 5%.\n"
+                "Open Global volume from the main menu to adjust volume.\n"
                 "Right-click a pack for its action menu.\n"
                 "Double-click an installed pack to activate it, or an available pack to install it.\n"
                 "Escape closes this help.",
@@ -333,6 +333,78 @@ class HelpScreen(ModalScreen[None]):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss()
+
+
+class VolumeSlider(Static):
+    """A keyboard- and mouse-operated volume control."""
+
+    can_focus = True
+    BINDINGS = [
+        Binding("left,down", "adjust(-5)", "Decrease", show=False),
+        Binding("right,up", "adjust(5)", "Increase", show=False),
+        Binding("home", "set_value(0)", "Minimum", show=False),
+        Binding("end", "set_value(100)", "Maximum", show=False),
+    ]
+
+    def __init__(self, value: int):
+        super().__init__(id="volume-slider")
+        self.value = value
+
+    def on_mount(self) -> None:
+        self._render_value()
+
+    def _render_value(self) -> None:
+        position = round(self.value / 5)
+        self.update("─" * position + "●" + "─" * (20 - position) + f"  {self.value}%")
+
+    def action_set_value(self, value: int) -> None:
+        self.value = max(0, min(100, value))
+        self._render_value()
+
+    def action_adjust(self, delta: int) -> None:
+        self.action_set_value(self.value + delta)
+
+    def on_click(self, event: Click) -> None:
+        self.focus()
+        self.action_set_value(max(0, min(20, event.x)) * 5)
+        event.stop()
+
+
+class VolumeScreen(ModalScreen[int | None]):
+    CSS = """
+    VolumeScreen { align: center middle; }
+    #volume-box { width: 60; max-width: 100%; height: auto; padding: 1 2;
+                  background: $surface; border: solid $primary; }
+    #volume-slider { width: 30; height: 1; margin: 1 0; }
+    #volume-slider:focus { background: $primary; }
+    #volume-buttons { height: 3; }
+    """
+    BINDINGS = [Binding("escape", "cancel", "Cancel", show=False)]
+
+    def __init__(self, value: int, config: Path, scope: str):
+        super().__init__()
+        self.value, self.config_path, self.scope = value, config, scope
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="volume-box"):
+            yield Static(f"Global volume (all packs)\nConfig ({self.scope}): {self.config_path}\n"
+                         "Click the slider or use left/right arrows (5%); Home/End set the limits.",
+                         markup=False)
+            yield VolumeSlider(self.value)
+            with Horizontal(id="volume-buttons"):
+                yield Button("Cancel", id="volume-cancel")
+                yield Button("Apply", id="volume-apply", variant="primary")
+
+    def on_mount(self) -> None:
+        self.query_one(VolumeSlider).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "volume-apply":
+            self.app._change_volume(self.query_one(VolumeSlider).value)
+        self.dismiss(None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
 
 
 class CommandMenu(CommandPalette):
@@ -385,8 +457,6 @@ class PeonPingApp(App):
     }
     #footer { height: 1; background: $primary; color: $text; }
     #commands { width: 1fr; }
-    #volume-label { width: 13; }
-    #volume-down, #volume-up { min-width: 3; width: 3; height: 1; min-height: 1; padding: 0; border: none; }
     #version { width: auto; padding: 0 1; }
     ToastRack { scrollbar-size-vertical: 0; }
     """
@@ -418,6 +488,7 @@ class PeonPingApp(App):
                 command = command._replace(callback=self.action_confirm_quit)
             yield command
         yield SystemCommand("Help", "Show keyboard and mouse shortcuts", self.action_help)
+        yield SystemCommand("Global volume", "Adjust volume for all packs", self.action_volume)
 
     def action_show_help_panel(self) -> None:
         """Do not open Textual's built-in help panel."""
@@ -425,6 +496,17 @@ class PeonPingApp(App):
     def action_help(self) -> None:
         if not isinstance(self.screen, HelpScreen):
             self.push_screen(HelpScreen())
+
+    def action_volume(self) -> None:
+        value = self._volume()
+        if self.busy or value is None:
+            self._set_status("Global volume is unavailable while an operation is running."
+                             if self.busy else "Global volume in the configuration is invalid.",
+                             severity="warning")
+            return
+        project = self.cwd / ".claude/hooks/peon-ping/config.json"
+        scope = "project-local" if os.path.abspath(self.config_path) == os.path.abspath(project) else "global"
+        self.push_screen(VolumeScreen(value, self.config_path, scope))
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -446,9 +528,6 @@ class PeonPingApp(App):
             app_version = "unknown"
         with Horizontal(id="footer"):
             yield Static("", id="commands", markup=False)
-            yield Static("Volume: --", id="volume-label")
-            yield Button("−", id="volume-down", disabled=True)
-            yield Button("+", id="volume-up", disabled=True)
             yield Static(f"v{app_version}", id="version", markup=False)
 
     def on_mount(self) -> None:
@@ -495,7 +574,6 @@ class PeonPingApp(App):
         self._update_tag_button()
         self.remote_errors.clear()
         self._update_active_pack()
-        self._update_volume()
         self._set_status(status)
         self._render_packs()
 
@@ -551,9 +629,6 @@ class PeonPingApp(App):
             self._render_packs()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        if event.button.id in ("volume-down", "volume-up"):
-            self._change_volume(-5 if event.button.id == "volume-down" else 5)
-            return
         if event.button.id != "tag-filter":
             return
         tags = sorted({tag for pack in self.packs for tag in pack.tags})
@@ -698,24 +773,15 @@ class PeonPingApp(App):
             return None
         return round(value * 100)
 
-    def _update_volume(self) -> None:
-        value = self._volume()
-        label = f"{value}%" if value is not None else "invalid"
-        self.main_screen.query_one("#volume-label", Static).update(f"Volume: {label}")
-        self.main_screen.query_one("#volume-down", Button).disabled = self.busy or value is None or value <= 0
-        self.main_screen.query_one("#volume-up", Button).disabled = self.busy or value is None or value >= 100
-
-    def _change_volume(self, delta: int) -> None:
+    def _change_volume(self, target: int) -> None:
         value = self._volume()
         if self.busy or value is None:
             return
-        target = max(0, min(100, value + delta))
         if target == value:
             return
         self.busy = True
         self.current_operation = ("volume", "")
         self.inventory_generation += 1
-        self._update_volume()
         self._set_volume(target)
 
     @work(thread=True, group="operations")
@@ -734,7 +800,6 @@ class PeonPingApp(App):
             self.config = config
             self._update_active_pack()
         self.busy = False
-        self._update_volume()
         self._set_status(message, severity="information" if config is not None else "error")
         if self.pending:
             self._run_next()
@@ -873,7 +938,6 @@ class PeonPingApp(App):
             self.busy = False
             return
         self.busy = True
-        self._update_volume()
         self.inventory_generation += 1
         self.current_operation = self.pending.popleft()
         action, name = self.current_operation
@@ -928,7 +992,6 @@ class PeonPingApp(App):
             self._run_next()
         else:
             self.busy = False
-            self._update_volume()
 
     def _update_pack_row(self, name: str) -> None:
         table = self.main_screen.query_one("#packs", DataTable)

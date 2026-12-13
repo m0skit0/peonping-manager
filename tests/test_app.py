@@ -44,7 +44,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(widget.region.right, app.screen.region.right)
                     self.assertEqual(widget.region.bottom, app.screen.region.bottom)
 
-    async def test_volume_buttons_update_and_respect_bounds(self):
+    async def test_global_volume_slider_updates_and_respects_bounds(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
             (data / "packs").mkdir()
@@ -56,15 +56,30 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                 async with app.run_test() as pilot:
                     await app.workers.wait_for_complete()
                     await pilot.pause()
-                    self.assertIn("95%", str(app.query_one("#volume-label").render()))
-                    await pilot.click("#volume-up")
+                    await pilot.press("ctrl+p", "down", "enter")
+                    await pilot.pause()
+                    self.assertIn("Global volume", str(app.screen.query_one("#volume-box").children[0].render()))
+                    slider = app.screen.query_one("#volume-slider")
+                    self.assertEqual(slider.value, 95)
+                    await pilot.press("right", "right")
+                    self.assertEqual(slider.value, 100)
+                    self.assertEqual(app._volume(), 95)
+                    await pilot.click("#volume-apply")
+                    await pilot.pause()
+                    self.assertEqual(app.screen, app.main_screen)
                     await app.workers.wait_for_complete()
                     await pilot.pause()
                     volume.assert_called_once()
                     self.assertEqual(volume.call_args.args[0], 1.0)
-                    self.assertIn("100%", str(app.query_one("#volume-label").render()))
-                    self.assertTrue(app.query_one("#volume-up").disabled)
-                    self.assertFalse(app.query_one("#volume-down").disabled)
+                    self.assertEqual(app._volume(), 100)
+                    app.action_volume()
+                    await pilot.pause()
+                    await pilot.press("home", "left")
+                    self.assertEqual(app.screen.query_one("#volume-slider").value, 0)
+                    await pilot.click("#volume-slider", offset=(10, 0))
+                    self.assertEqual(app.screen.query_one("#volume-slider").value, 50)
+                    await pilot.press("escape")
+                    volume.assert_called_once()
 
     async def test_help_shortcut_and_main_menu_command(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -309,7 +324,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(app.screen.query_one("#--input").display)
                     self.assertTrue(app.screen.query_one(Input).disabled)
                     self.assertTrue(app.screen.query("CommandList"))
-                    await pilot.press("down", "enter")
+                    await pilot.press("down", "down", "enter")
                     await pilot.pause()
                     self.assertTrue(app.screen.query("#help-text"))
 

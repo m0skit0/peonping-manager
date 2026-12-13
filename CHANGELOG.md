@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Add global volume controls to the bottom bar.
+- Add a Global volume slider to the main menu.
 - Move the bottom-bar shortcut list to Help in the main menu, also available with `?` or `F1`.
 - Enable queuing activation or uninstall from the pack menu during installation.
 - Add a `curl | bash` installer for the latest stable GitHub release.
