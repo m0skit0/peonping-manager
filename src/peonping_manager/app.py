@@ -320,7 +320,7 @@ class HelpScreen(ModalScreen[None]):
                 "u  Uninstall selected pack\n"
                 "a / Enter  Activate selected pack\n"
                 "r  Refresh inventory\n"
-                "?  Show help\n"
+                "? / F1  Show help\n"
                 "Ctrl+Q  Quit\n\n"
                 "Right-click a pack for its action menu.\n"
                 "Double-click an installed pack to activate it, or an available pack to install it.\n"
@@ -359,7 +359,7 @@ class PeonPingApp(App):
         Binding("i", "install_pack", "Install"),
         Binding("u", "uninstall_pack", "Uninstall"),
         Binding("a", "activate_pack", "Activate"),
-        Binding("question_mark", "help", "Help"),
+        Binding("question_mark,f1", "help", "Help"),
         Binding("ctrl+q", "confirm_quit", "Quit", priority=True),
     ]
     CSS = """
