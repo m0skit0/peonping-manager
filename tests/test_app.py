@@ -326,7 +326,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(table.row_count, 1)
                     self.assertIn("Active: custom", str(app.query_one("#active-pack").render()))
                     self.assertIn("i Install", str(app.query_one("#commands").render()))
-                    self.assertEqual(table.get_cell_at((0, 0)).style, "green")
+                    self.assertEqual(table.get_cell_at((0, 0)).style, "bold yellow")
                     self.assertIn("active", table.get_cell_at((0, 3)).plain)
                     app.query_one("#search", Input).value = "not found"
                     await pilot.pause()
@@ -809,6 +809,99 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                 finally:
                     release.set()
 
+    async def test_activation_queued_during_install_and_cancelled_on_failure(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
+                data = Path(tmp)
+                (data / "packs").mkdir()
+                config = data / "config.json"
+                config.write_text("{}")
+                app = PeonPingApp(data, config, "/usr/bin/peon")
+                started, release = threading.Event(), threading.Event()
+                calls = []
+
+                def manage(action, name, **kwargs):
+                    calls.append(action)
+                    if action == "install":
+                        started.set()
+                        release.wait(5)
+                        if fail:
+                            raise ValueError("Install failed.")
+                        directory = data / "packs" / name
+                        directory.mkdir()
+                        (directory / "openpeon.json").write_text('{"categories": {}}')
+                    else:
+                        config.write_text(json.dumps({"default_pack": name}))
+                    return "Done."
+
+                with patch("peonping_manager.app.load_registry", return_value=([{"name": "new"}], "ok")), \
+                     patch("peonping_manager.app.manage_pack", side_effect=manage):
+                    try:
+                        async with app.run_test() as pilot:
+                            await app.workers.wait_for_complete()
+                            app.action_install_pack("new")
+                            for _ in range(100):
+                                if started.is_set():
+                                    break
+                                await pilot.pause(0.01)
+                            self.assertTrue(started.is_set())
+                            app.action_activate_pack("new")
+                            app.action_activate_pack("new")
+                            self.assertEqual(list(app.pending), [("use", "new")])
+                            release.set()
+                            for _ in range(100):
+                                if not app.busy:
+                                    break
+                                await pilot.pause(0.02)
+                            self.assertFalse(app.busy)
+                            self.assertEqual(calls, ["install"] if fail else ["install", "use"])
+                    finally:
+                        release.set()
+
+    async def test_activation_can_queue_current_active_pack_after_another(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            for name in ("base", "other"):
+                directory = data / "packs" / name
+                directory.mkdir(parents=True)
+                (directory / "openpeon.json").write_text('{"categories": {}}')
+            config = data / "config.json"
+            config.write_text('{"default_pack":"base"}')
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            started, release = threading.Event(), threading.Event()
+            calls = []
+
+            def activate(action, name, **kwargs):
+                calls.append(name)
+                if name == "other":
+                    started.set()
+                    release.wait(5)
+                config.write_text(json.dumps({"default_pack": name}))
+                return "Activated."
+
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")), \
+                 patch("peonping_manager.app.manage_pack", side_effect=activate):
+                try:
+                    async with app.run_test() as pilot:
+                        await app.workers.wait_for_complete()
+                        app.action_activate_pack("other")
+                        for _ in range(100):
+                            if started.is_set():
+                                break
+                            await pilot.pause(0.01)
+                        self.assertTrue(started.is_set())
+                        app.action_activate_pack("base")
+                        self.assertEqual(list(app.pending), [("use", "base")])
+                        release.set()
+                        for _ in range(100):
+                            if not app.busy:
+                                break
+                            await pilot.pause(0.02)
+                        self.assertFalse(app.busy)
+                        self.assertEqual(calls, ["other", "base"])
+                finally:
+                    release.set()
+
     async def test_queued_operations_finish_while_confirmation_is_open(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
@@ -887,6 +980,8 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     table = app.query_one("#packs", DataTable)
                     table.focus()
                     table.move_cursor(row=1)
+                    self.assertEqual(table.get_cell_at((0, 0)).style, "bold yellow")
+                    self.assertEqual(table.get_cell_at((1, 0)).style, "green")
                     with patch.object(table, "clear", wraps=table.clear) as clear:
                         await pilot.press("enter")
                         await app.workers.wait_for_complete()
@@ -894,6 +989,9 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                         clear.assert_not_called()
                     self.assertNotIn("active", table.get_cell_at((0, 3)).plain)
                     self.assertIn("active", table.get_cell_at((1, 3)).plain)
+                    self.assertEqual(table.get_cell_at((0, 0)).style, "green")
+                    self.assertEqual(table.get_cell_at((1, 0)).style, "bold yellow")
+                    self.assertEqual(table.get_cell_at((1, 3)).style, "bold yellow")
                     self.assertIn("Active: other", str(app.query_one("#active-pack").render()))
 
     async def test_active_line_warns_about_ide_rules(self):

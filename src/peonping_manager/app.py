@@ -489,7 +489,7 @@ class PeonPingApp(App):
             flags.append("running")
         elif any(name == pack.name for _, name in self.pending):
             flags.append("queued")
-        style = "green" if pack.installed else "cyan"
+        style = "bold yellow" if pack.default else "green" if pack.installed else "cyan"
         return (Text(pack.name, style=style), pack.language or "-",
                 str(pack.sound_count if pack.sound_count is not None else "-"),
                 Text(", ".join(flags) or "available", style=style))
@@ -710,7 +710,15 @@ class PeonPingApp(App):
         if not pack:
             return
         if self._is_pending(pack.name):
-            self._set_status(f"{pack.name} already has a queued or running operation.")
+            operations = ([self.current_operation] if self.current_operation else []) + list(self.pending)
+            if (any(action == "install" and name == pack.name for action, name in operations)
+                    and not any(action in ("use", "install-and-use") and name == pack.name
+                                for action, name in operations)):
+                self.pending.append(("use", pack.name))
+                self._update_pack_row(pack.name)
+                self._set_status(f"Queued activation for {pack.name}.")
+            else:
+                self._set_status(f"{pack.name} already has a queued or running operation.")
         elif not pack.installed:
             if not pack.registry:
                 self._set_status(f"{pack.name} is not available in the registry.")
@@ -718,7 +726,9 @@ class PeonPingApp(App):
             self.push_screen(ConfirmInstallAndActivate(pack.name),
                              lambda confirmed: self._start_operation("install-and-use", pack.name)
                              if confirmed else self._set_status("Installation cancelled."))
-        elif pack.default:
+        elif pack.default and not any(action in ("use", "install-and-use")
+                                      for action, _ in ([self.current_operation]
+                                                        if self.current_operation else []) + list(self.pending)):
             self._set_status(f"{pack.name} is already active.")
         else:
             self._start_operation("use", pack.name)
@@ -754,6 +764,7 @@ class PeonPingApp(App):
 
     @work(thread=True, group="operations")
     def _run_operation(self, action: str, name: str, registry_names: set[str]) -> None:
+        success = True
         try:
             options = dict(data=self.data, config=self.config_path, executable=self.executable,
                            cwd=self.cwd, registry_names=registry_names)
@@ -766,16 +777,21 @@ class PeonPingApp(App):
             else:
                 message = manage_pack(action, name, **options, confirmed=action == "remove")
         except (OSError, ValueError) as exc:
+            success = False
             message = str(exc)
         try:
             local, config, warnings = inventory(self.data, self.config_path)
             self.call_from_thread(self._finish_operation, name, merge(self.registry, local), config,
-                                  "; ".join([message, *warnings]))
+                                  "; ".join([message, *warnings]), success)
         except (OSError, ValueError) as exc:
             self.call_from_thread(self._finish_operation, name, None, None,
-                                  f"{message} Could not refresh inventory: {exc}")
+                                  f"{message} Could not refresh inventory: {exc}", success)
 
-    def _finish_operation(self, name: str, packs, config, message: str) -> None:
+    def _finish_operation(self, name: str, packs, config, message: str, success: bool = True) -> None:
+        if not success and self.current_operation == ("install", name):
+            if ("use", name) in self.pending:
+                self.pending.remove(("use", name))
+                message += f" Queued activation for {name} was cancelled."
         self.current_operation = None
         previous_active = {p.name for p in self.packs if p.default}
         if packs is not None:
