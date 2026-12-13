@@ -7,7 +7,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from rich.text import Text
-from textual.app import App, ComposeResult
+from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import Binding
 from textual.command import CommandInput, CommandPalette
 from textual.containers import Horizontal, Vertical
@@ -300,6 +300,39 @@ class ConfirmInstallAndActivate(ModalScreen[bool]):
         self.query_one("#install-confirm", Button).focus()
 
 
+class HelpScreen(ModalScreen[None]):
+    """Keyboard and mouse controls for the pack browser."""
+
+    CSS = """
+    HelpScreen { align: center middle; }
+    #help-box { width: 60; max-width: 100%; height: auto; max-height: 100%;
+                padding: 1 2; background: $surface; border: solid $primary; overflow-y: auto; }
+    """
+    BINDINGS = [Binding("escape", "dismiss", "Close", show=False)]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="help-box"):
+            yield Static(
+                "Keyboard and mouse shortcuts\n\n"
+                "/  Search packs\n"
+                "c  Clear tag filter\n"
+                "i  Install selected pack\n"
+                "u  Uninstall selected pack\n"
+                "a / Enter  Activate selected pack\n"
+                "r  Refresh inventory\n"
+                "?  Show help\n"
+                "Ctrl+Q  Quit\n\n"
+                "Right-click a pack for its action menu.\n"
+                "Double-click an installed pack to activate it, or an available pack to install it.\n"
+                "Escape closes this help.",
+                id="help-text", markup=False,
+            )
+            yield Button("Close", id="help-close")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss()
+
+
 class CommandMenu(CommandPalette):
     """The standard command palette, without its search field."""
 
@@ -326,6 +359,7 @@ class PeonPingApp(App):
         Binding("i", "install_pack", "Install"),
         Binding("u", "uninstall_pack", "Uninstall"),
         Binding("a", "activate_pack", "Activate"),
+        Binding("question_mark", "help", "Help"),
         Binding("ctrl+q", "confirm_quit", "Quit", priority=True),
     ]
     CSS = """
@@ -379,9 +413,14 @@ class PeonPingApp(App):
             if command.title == "Quit the application":
                 command = command._replace(callback=self.action_confirm_quit)
             yield command
+        yield SystemCommand("Help", "Show keyboard and mouse shortcuts", self.action_help)
 
     def action_show_help_panel(self) -> None:
         """Do not open Textual's built-in help panel."""
+
+    def action_help(self) -> None:
+        if not isinstance(self.screen, HelpScreen):
+            self.push_screen(HelpScreen())
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -402,8 +441,7 @@ class PeonPingApp(App):
         except PackageNotFoundError:
             app_version = "unknown"
         with Horizontal(id="footer"):
-            yield Static(" / Search   c Clear tag   i Install   u Uninstall   a/Enter Activate   r Refresh   Ctrl+Q Quit",
-                         id="commands", markup=False)
+            yield Static("", id="commands", markup=False)
             yield Static(f"v{app_version}", id="version", markup=False)
 
     def on_mount(self) -> None:

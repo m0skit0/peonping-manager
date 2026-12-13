@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Move the bottom-bar shortcut list to Help in the main menu, also available with `?`.
 - Enable queuing activation or uninstall from the pack menu during installation.
 - Add a `curl | bash` installer for the latest stable GitHub release.
 - Allow activation to be queued during installation or after another activation.

@@ -44,6 +44,31 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(widget.region.right, app.screen.region.right)
                     self.assertEqual(widget.region.bottom, app.screen.region.bottom)
 
+    async def test_help_shortcut_and_main_menu_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            app = PeonPingApp(data, data / "config.json", "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")):
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    app.query_one("#packs", DataTable).focus()
+                    await pilot.press("question_mark")
+                    self.assertEqual(type(app.screen).__name__, "HelpScreen")
+                    text = str(app.screen.query_one("#help-text").render())
+                    for shortcut in ("/  Search", "c  Clear", "i  Install", "u  Uninstall",
+                                     "a / Enter", "r  Refresh", "Ctrl+Q"):
+                        self.assertIn(shortcut, text)
+                    await pilot.press("escape")
+                    self.assertEqual(app.screen, app.main_screen)
+                    self.assertNotIn("Install", str(app.query_one("#commands").render()))
+                    commands = list(app.get_system_commands(app.main_screen))
+                    help_command = next(command for command in commands if command.title == "Help")
+                    help_command.callback()
+                    await pilot.pause()
+                    self.assertEqual(type(app.screen).__name__, "HelpScreen")
+                    await pilot.click("#help-close")
+                    self.assertEqual(app.screen, app.main_screen)
+
     async def test_active_widget_shows_effective_configuration_scope(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -259,7 +284,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(app.screen.query("CommandList"))
                     await pilot.press("down", "enter")
                     await pilot.pause()
-                    self.assertTrue(app.screen.query("#quit-confirm"))
+                    self.assertTrue(app.screen.query("#help-text"))
 
     async def test_unwanted_system_commands_are_hidden(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -325,7 +350,6 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     table = app.query_one("#packs", DataTable)
                     self.assertEqual(table.row_count, 1)
                     self.assertIn("Active: custom", str(app.query_one("#active-pack").render()))
-                    self.assertIn("i Install", str(app.query_one("#commands").render()))
                     self.assertEqual(table.get_cell_at((0, 0)).style, "bold yellow")
                     self.assertIn("active", table.get_cell_at((0, 3)).plain)
                     app.query_one("#search", Input).value = "not found"

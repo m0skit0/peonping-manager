@@ -58,6 +58,8 @@ The working directory determines whether Peon Ping's project-local config is use
 
 Use `/` to focus the pack filter, Tab to reach the language, tag, and status filters, arrow keys to navigate, `i` to install, `u` to uninstall, `r` to refresh, and `Ctrl+Q` to quit with confirmation.
 
+Open Help from the main menu or press `?` outside a text field to see the shortcuts.
+
 Right-click a pack to open its install, uninstall, and activate context menu. Unavailable actions are disabled; Escape closes the menu.
 
 The pack filter searches names, descriptions, and tags. Language filtering matches codes such as `en`, including regional variants such as `en-US`; packs without language metadata are excluded while the filter is set.
