@@ -154,10 +154,11 @@ class PackContextMenu(ModalScreen[str | None]):
     """
     BINDINGS = [Binding("escape", "cancel", "Cancel", show=False)]
 
-    def __init__(self, pack, pending: bool, x: int, y: int):
+    def __init__(self, pack, pending: bool, installing: bool, x: int, y: int):
         super().__init__()
         self.pack = pack
         self.pending = pending
+        self.installing = installing
         self.x = x
         self.y = y
 
@@ -165,9 +166,10 @@ class PackContextMenu(ModalScreen[str | None]):
         with Vertical(id="pack-menu"):
             yield Button("Install", id="menu-install", disabled=self.pending or self.pack.installed)
             yield Button("Uninstall", id="menu-uninstall",
-                         disabled=self.pending or not self.pack.installed or self.pack.default)
+                         disabled=(self.pending and not self.installing)
+                         or (not self.pack.installed and not self.installing) or self.pack.default)
             yield Button("Activate", id="menu-activate",
-                         disabled=self.pending or self.pack.default
+                         disabled=(self.pending and not self.installing) or self.pack.default
                          or (not self.pack.installed and not self.pack.registry))
 
     def on_mount(self) -> None:
@@ -669,7 +671,8 @@ class PeonPingApp(App):
             if action:
                 getattr(self, f"action_{action}_pack")(name)
 
-        self.push_screen(PackContextMenu(pack, self._is_pending(name), x, y), execute)
+        self.push_screen(PackContextMenu(pack, self._is_pending(name),
+                                         self._can_follow_install(name), x, y), execute)
 
     def _pack_for_action(self, name: str | None):
         if name is None:
@@ -693,27 +696,42 @@ class PeonPingApp(App):
         pack = self._pack_for_action(name)
         if not pack:
             return
-        if self._is_pending(pack.name):
+        if self._is_pending(pack.name) and not self._can_follow_install(pack.name):
             self._set_status(f"{pack.name} already has a queued or running operation.")
-        elif not pack.installed:
+        elif not pack.installed and not self._can_follow_install(pack.name):
             self._set_status(f"{pack.name} is not installed.")
         elif pack.default:
             message = "Cannot uninstall the active pack. Switch to another active pack first."
             self._set_status(message, severity="warning")
         else:
             self.push_screen(ConfirmRemoval(pack.name),
-                             lambda confirmed: self._start_operation("remove", pack.name)
+                             lambda confirmed: self._queue_removal(pack.name)
                              if confirmed else self._set_status("Uninstall cancelled."))
+
+    def _queue_removal(self, name: str) -> None:
+        pack = self._pack_for_action(name)
+        if not pack:
+            return
+        if pack.default:
+            self._set_status("Cannot uninstall the active pack. Switch to another active pack first.",
+                             severity="warning")
+        elif self._can_follow_install(name):
+            self.pending.append(("remove", name))
+            self._update_pack_row(name)
+            self._set_status(f"Queued uninstall for {name}.")
+        elif self._is_pending(name):
+            self._set_status(f"{name} already has a queued or running operation.")
+        elif not pack.installed:
+            self._set_status(f"{name} is not installed.")
+        else:
+            self._start_operation("remove", name)
 
     def action_activate_pack(self, name: str | None = None) -> None:
         pack = self._pack_for_action(name)
         if not pack:
             return
         if self._is_pending(pack.name):
-            operations = ([self.current_operation] if self.current_operation else []) + list(self.pending)
-            if (any(action == "install" and name == pack.name for action, name in operations)
-                    and not any(action in ("use", "install-and-use") and name == pack.name
-                                for action, name in operations)):
+            if self._can_follow_install(pack.name):
                 self.pending.append(("use", pack.name))
                 self._update_pack_row(pack.name)
                 self._set_status(f"Queued activation for {pack.name}.")
@@ -747,6 +765,11 @@ class PeonPingApp(App):
     def _is_pending(self, name: str) -> bool:
         return ((self.current_operation is not None and self.current_operation[1] == name)
                 or any(queued_name == name for _, queued_name in self.pending))
+
+    def _can_follow_install(self, name: str) -> bool:
+        operations = ([self.current_operation] if self.current_operation else []) + list(self.pending)
+        actions = [action for action, pack_name in operations if pack_name == name]
+        return actions == ["install"]
 
     def _run_next(self) -> None:
         if not self.pending:
@@ -789,9 +812,10 @@ class PeonPingApp(App):
 
     def _finish_operation(self, name: str, packs, config, message: str, success: bool = True) -> None:
         if not success and self.current_operation == ("install", name):
-            if ("use", name) in self.pending:
-                self.pending.remove(("use", name))
-                message += f" Queued activation for {name} was cancelled."
+            for action, label in (("use", "activation"), ("remove", "uninstall")):
+                if (action, name) in self.pending:
+                    self.pending.remove((action, name))
+                    message += f" Queued {label} for {name} was cancelled."
         self.current_operation = None
         previous_active = {p.name for p in self.packs if p.default}
         if packs is not None:

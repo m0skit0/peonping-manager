@@ -1,9 +1,5 @@
 # Peon Ping Manager plan
 
-## Bugs
-
-- Make Activate and Uninstall available in the right-click menu while a pack is installing.
-
 ## Features
 
 - Group packs by theme (for example, Overwatch).

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Enable queuing activation or uninstall from the pack menu during installation.
 - Add a `curl | bash` installer for the latest stable GitHub release.
 - Allow activation to be queued during installation or after another activation.
 - Highlight the active pack in yellow in the pack list.
