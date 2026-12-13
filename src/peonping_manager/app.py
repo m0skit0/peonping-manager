@@ -1,6 +1,7 @@
 """Initial read-only pack browser."""
 
 import os
+import math
 from collections import deque
 from http.client import HTTPException
 from importlib.metadata import PackageNotFoundError, version
@@ -20,7 +21,7 @@ from textual import work
 from .catalog import load_registry, load_remote_sounds, manifest_source, merge
 from .local import inventory
 from .models import normalize_tags
-from .peon_cli import manage_pack
+from .peon_cli import manage_pack, set_volume
 
 
 class PackSearch(Input):
@@ -322,6 +323,7 @@ class HelpScreen(ModalScreen[None]):
                 "r  Refresh inventory\n"
                 "? / F1  Show help\n"
                 "Ctrl+Q  Quit\n\n"
+                "Use the bottom-bar − and + buttons to adjust volume by 5%.\n"
                 "Right-click a pack for its action menu.\n"
                 "Double-click an installed pack to activate it, or an available pack to install it.\n"
                 "Escape closes this help.",
@@ -383,6 +385,8 @@ class PeonPingApp(App):
     }
     #footer { height: 1; background: $primary; color: $text; }
     #commands { width: 1fr; }
+    #volume-label { width: 13; }
+    #volume-down, #volume-up { min-width: 3; width: 3; height: 1; min-height: 1; padding: 0; border: none; }
     #version { width: auto; padding: 0 1; }
     ToastRack { scrollbar-size-vertical: 0; }
     """
@@ -442,6 +446,9 @@ class PeonPingApp(App):
             app_version = "unknown"
         with Horizontal(id="footer"):
             yield Static("", id="commands", markup=False)
+            yield Static("Volume: --", id="volume-label")
+            yield Button("−", id="volume-down", disabled=True)
+            yield Button("+", id="volume-up", disabled=True)
             yield Static(f"v{app_version}", id="version", markup=False)
 
     def on_mount(self) -> None:
@@ -488,6 +495,7 @@ class PeonPingApp(App):
         self._update_tag_button()
         self.remote_errors.clear()
         self._update_active_pack()
+        self._update_volume()
         self._set_status(status)
         self._render_packs()
 
@@ -543,6 +551,9 @@ class PeonPingApp(App):
             self._render_packs()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id in ("volume-down", "volume-up"):
+            self._change_volume(-5 if event.button.id == "volume-down" else 5)
+            return
         if event.button.id != "tag-filter":
             return
         tags = sorted({tag for pack in self.packs for tag in pack.tags})
@@ -680,6 +691,54 @@ class PeonPingApp(App):
         self.main_screen.query_one("#active-pack", Static).update(
             f"Active: {name}{suffix}\nConfig ({scope}): {self.config_path}")
 
+    def _volume(self) -> int | None:
+        value = self.config.get("volume", 0.5)
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or not 0 <= value <= 1):
+            return None
+        return round(value * 100)
+
+    def _update_volume(self) -> None:
+        value = self._volume()
+        label = f"{value}%" if value is not None else "invalid"
+        self.main_screen.query_one("#volume-label", Static).update(f"Volume: {label}")
+        self.main_screen.query_one("#volume-down", Button).disabled = self.busy or value is None or value <= 0
+        self.main_screen.query_one("#volume-up", Button).disabled = self.busy or value is None or value >= 100
+
+    def _change_volume(self, delta: int) -> None:
+        value = self._volume()
+        if self.busy or value is None:
+            return
+        target = max(0, min(100, value + delta))
+        if target == value:
+            return
+        self.busy = True
+        self.current_operation = ("volume", "")
+        self.inventory_generation += 1
+        self._update_volume()
+        self._set_volume(target)
+
+    @work(thread=True, group="operations")
+    def _set_volume(self, target: int) -> None:
+        try:
+            config = set_volume(target / 100, data=self.data, config=self.config_path,
+                                executable=self.executable, cwd=self.cwd)
+        except (OSError, ValueError) as exc:
+            self.call_from_thread(self._finish_volume, None, str(exc))
+        else:
+            self.call_from_thread(self._finish_volume, config, f"Volume set to {target}%.")
+
+    def _finish_volume(self, config, message: str) -> None:
+        self.current_operation = None
+        if config is not None:
+            self.config = config
+            self._update_active_pack()
+        self.busy = False
+        self._update_volume()
+        self._set_status(message, severity="information" if config is not None else "error")
+        if self.pending:
+            self._run_next()
+
     def action_search(self) -> None:
         self.main_screen.query_one("#search", Input).focus()
 
@@ -814,6 +873,7 @@ class PeonPingApp(App):
             self.busy = False
             return
         self.busy = True
+        self._update_volume()
         self.inventory_generation += 1
         self.current_operation = self.pending.popleft()
         action, name = self.current_operation
@@ -868,6 +928,7 @@ class PeonPingApp(App):
             self._run_next()
         else:
             self.busy = False
+            self._update_volume()
 
     def _update_pack_row(self, name: str) -> None:
         table = self.main_screen.query_one("#packs", DataTable)

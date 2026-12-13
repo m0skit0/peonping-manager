@@ -60,6 +60,8 @@ Use `/` to focus the pack filter, Tab to reach the language, tag, and status fil
 
 Open Help from the main menu, press `F1`, or press `?` outside a text field to see the shortcuts.
 
+Use the bottom-bar volume buttons to adjust the effective Peon Ping configuration in 5% steps. When a project-local configuration is active, its volume is changed instead of the installation-wide configuration.
+
 Right-click a pack to open its install, uninstall, and activate context menu. Unavailable actions are disabled; Escape closes the menu.
 
 The pack filter searches names, descriptions, and tags. Language filtering matches codes such as `en`, including regional variants such as `en-US`; packs without language metadata are excluded while the filter is set.

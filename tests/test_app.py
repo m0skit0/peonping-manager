@@ -44,6 +44,28 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(widget.region.right, app.screen.region.right)
                     self.assertEqual(widget.region.bottom, app.screen.region.bottom)
 
+    async def test_volume_buttons_update_and_respect_bounds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text('{"volume":0.95}')
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")), \
+                 patch("peonping_manager.app.set_volume", return_value={"volume": 1.0}) as volume:
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    self.assertIn("95%", str(app.query_one("#volume-label").render()))
+                    await pilot.click("#volume-up")
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    volume.assert_called_once()
+                    self.assertEqual(volume.call_args.args[0], 1.0)
+                    self.assertIn("100%", str(app.query_one("#volume-label").render()))
+                    self.assertTrue(app.query_one("#volume-up").disabled)
+                    self.assertFalse(app.query_one("#volume-down").disabled)
+
     async def test_help_shortcut_and_main_menu_command(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)

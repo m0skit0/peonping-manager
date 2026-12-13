@@ -3,7 +3,6 @@
 ## Features
 
 - Group packs by theme (for example, Overwatch).
-- Add global volume controls.
 - Add a main menu entry to activate or deactivate Peon Ping, with an indicator in the bottom bar.
 
 ## Outside the first release

@@ -1,11 +1,39 @@
 """Safe pack mutations delegated to the Peon Ping CLI."""
 
 import os
+import math
 import subprocess
 from pathlib import Path
 
 from .catalog import SAFE_NAME
 from .local import inventory, read_json
+
+
+def set_volume(volume: float, *, data: Path, config: Path, executable: str, cwd: Path) -> dict:
+    """Set volume through Peon and return the verified effective configuration."""
+    if not math.isfinite(volume) or not 0 <= volume <= 1:
+        raise ValueError("Volume must be between 0 and 1.")
+    project = cwd / ".claude/hooks/peon-ping/config.json"
+    expected = project if project.is_file() else data / "config.json"
+    if os.path.abspath(config) != os.path.abspath(expected):
+        raise ValueError("The effective configuration changed. Restart the manager before changing volume.")
+    read_json(config)
+    env = os.environ.copy()
+    env["CLAUDE_PEON_DIR"] = str(data)
+    env["NO_COLOR"] = "1"
+    try:
+        result = subprocess.run([executable, "volume", f"{volume:.2f}"], text=True,
+                                capture_output=True, cwd=cwd, env=env, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"Volume command failed or timed out: {exc}. Refresh to check state.") from exc
+    if result.returncode:
+        raise ValueError(f"Volume command failed: {(result.stderr or result.stdout).strip() or result.returncode}")
+    updated = read_json(config)
+    value = updated.get("volume")
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or abs(value - volume) > 0.001):
+        raise ValueError("Volume change was not confirmed in the effective configuration.")
+    return updated
 
 
 def manage_pack(action: str, name: str, *, data: Path, config: Path,
