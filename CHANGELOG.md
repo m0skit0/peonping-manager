@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+- Support dragging the global volume slider.
+- Add a Global volume slider to the main menu.
+- Move the bottom-bar shortcut list to Help in the main menu, also available with `?` or `F1`.
+- Enable queuing activation or uninstall from the pack menu during installation.
+- Add a `curl | bash` installer for the latest stable GitHub release.
+- Allow activation to be queued during installation or after another activation.
+- Highlight the active pack in yellow in the pack list.
+
 ## 0.3.0
 
 - Add a searchable tag filter, normalizing registry and local tags to lowercase kebab-case.

@@ -11,7 +11,18 @@ The detail pane also shows author, registry-reported size in KiB, and trust tier
 Python 3.11+ and an existing `peon` installation are required. See the
 [Peon Ping website](https://peonping.com/) for installation instructions.
 
-Install [pipx](https://pipx.pypa.io/stable/installation/) and download the
+With `curl` and [pipx](https://pipx.pypa.io/stable/installation/) installed,
+install or upgrade to the latest stable GitHub release:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/m0skit0/peonping-manager/main/install.sh | bash
+```
+
+The script uses `pipx install --force` and does not install Peon Ping itself.
+You can inspect `install.sh` before running it. If the command is not found
+after installation, run `pipx ensurepath` and restart your shell.
+
+Alternatively, download the
 `.whl` file from the desired [GitHub Release](https://github.com/m0skit0/peonping-manager/releases).
 
 Then install and run it:
@@ -46,6 +57,10 @@ Use `peonping-manager --peon-dir /path/to/peon-ping` to select an existing data 
 The working directory determines whether Peon Ping's project-local config is used. The active-pack bar shows the effective configuration's scope and path.
 
 Use `/` to focus the pack filter, Tab to reach the language, tag, and status filters, arrow keys to navigate, `i` to install, `u` to uninstall, `r` to refresh, and `Ctrl+Q` to quit with confirmation.
+
+Open Help from the main menu, press `F1`, or press `?` outside a text field to see the shortcuts.
+
+Choose **Global volume** from the main menu to adjust volume for all packs. Click or drag the slider, or use the arrow keys, then choose Apply. When a project-local configuration is active, its volume is changed instead of the installation-wide configuration.
 
 Right-click a pack to open its install, uninstall, and activate context menu. Unavailable actions are disabled; Escape closes the menu.
 

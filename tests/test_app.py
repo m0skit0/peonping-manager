@@ -44,6 +44,79 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(widget.region.right, app.screen.region.right)
                     self.assertEqual(widget.region.bottom, app.screen.region.bottom)
 
+    async def test_global_volume_slider_updates_and_respects_bounds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text('{"volume":0.95}')
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")), \
+                 patch("peonping_manager.app.set_volume", return_value={"volume": 1.0}) as volume:
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    await pilot.press("ctrl+p", "down", "enter")
+                    await pilot.pause()
+                    self.assertIn("Global volume", str(app.screen.query_one("#volume-box").children[0].render()))
+                    slider = app.screen.query_one("#volume-slider")
+                    self.assertEqual(slider.value, 95)
+                    await pilot.press("right", "right")
+                    self.assertEqual(slider.value, 100)
+                    self.assertEqual(app._volume(), 95)
+                    await pilot.click("#volume-apply")
+                    await pilot.pause()
+                    self.assertEqual(app.screen, app.main_screen)
+                    await app.workers.wait_for_complete()
+                    await pilot.pause()
+                    volume.assert_called_once()
+                    self.assertEqual(volume.call_args.args[0], 1.0)
+                    self.assertEqual(app._volume(), 100)
+                    app.action_volume()
+                    await pilot.pause()
+                    await pilot.press("home", "left")
+                    self.assertEqual(app.screen.query_one("#volume-slider").value, 0)
+                    await pilot.click("#volume-slider", offset=(10, 0))
+                    self.assertEqual(app.screen.query_one("#volume-slider").value, 50)
+                    await pilot.mouse_down("#volume-slider", offset=(10, 0))
+                    await pilot.hover("#volume-slider", offset=(16, 0))
+                    self.assertEqual(app.screen.query_one("#volume-slider").value, 80)
+                    await pilot.mouse_up("#volume-slider", offset=(16, 0))
+                    await pilot.hover("#volume-slider", offset=(2, 0))
+                    self.assertEqual(app.screen.query_one("#volume-slider").value, 80)
+                    await pilot.press("escape")
+                    volume.assert_called_once()
+
+    async def test_help_shortcut_and_main_menu_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            app = PeonPingApp(data, data / "config.json", "/usr/bin/peon")
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")):
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    app.query_one("#packs", DataTable).focus()
+                    await pilot.press("question_mark")
+                    self.assertEqual(type(app.screen).__name__, "HelpScreen")
+                    text = str(app.screen.query_one("#help-text").render())
+                    for shortcut in ("/  Search", "c  Clear", "i  Install", "u  Uninstall",
+                                     "a / Enter", "r  Refresh", "Ctrl+Q"):
+                        self.assertIn(shortcut, text)
+                    await pilot.press("escape")
+                    self.assertEqual(app.screen, app.main_screen)
+                    app.query_one("#search", Input).focus()
+                    await pilot.press("f1")
+                    self.assertEqual(type(app.screen).__name__, "HelpScreen")
+                    await pilot.press("escape")
+                    self.assertEqual(app.screen, app.main_screen)
+                    self.assertNotIn("Install", str(app.query_one("#commands").render()))
+                    commands = list(app.get_system_commands(app.main_screen))
+                    help_command = next(command for command in commands if command.title == "Help")
+                    help_command.callback()
+                    await pilot.pause()
+                    self.assertEqual(type(app.screen).__name__, "HelpScreen")
+                    await pilot.click("#help-close")
+                    self.assertEqual(app.screen, app.main_screen)
+
     async def test_active_widget_shows_effective_configuration_scope(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -257,9 +330,9 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(app.screen.query_one("#--input").display)
                     self.assertTrue(app.screen.query_one(Input).disabled)
                     self.assertTrue(app.screen.query("CommandList"))
-                    await pilot.press("down", "enter")
+                    await pilot.press("down", "down", "enter")
                     await pilot.pause()
-                    self.assertTrue(app.screen.query("#quit-confirm"))
+                    self.assertTrue(app.screen.query("#help-text"))
 
     async def test_unwanted_system_commands_are_hidden(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -325,8 +398,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     table = app.query_one("#packs", DataTable)
                     self.assertEqual(table.row_count, 1)
                     self.assertIn("Active: custom", str(app.query_one("#active-pack").render()))
-                    self.assertIn("i Install", str(app.query_one("#commands").render()))
-                    self.assertEqual(table.get_cell_at((0, 0)).style, "green")
+                    self.assertEqual(table.get_cell_at((0, 0)).style, "bold yellow")
                     self.assertIn("active", table.get_cell_at((0, 3)).plain)
                     app.query_one("#search", Input).value = "not found"
                     await pilot.pause()
@@ -809,6 +881,99 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                 finally:
                     release.set()
 
+    async def test_activation_queued_during_install_and_cancelled_on_failure(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
+                data = Path(tmp)
+                (data / "packs").mkdir()
+                config = data / "config.json"
+                config.write_text("{}")
+                app = PeonPingApp(data, config, "/usr/bin/peon")
+                started, release = threading.Event(), threading.Event()
+                calls = []
+
+                def manage(action, name, **kwargs):
+                    calls.append(action)
+                    if action == "install":
+                        started.set()
+                        release.wait(5)
+                        if fail:
+                            raise ValueError("Install failed.")
+                        directory = data / "packs" / name
+                        directory.mkdir()
+                        (directory / "openpeon.json").write_text('{"categories": {}}')
+                    else:
+                        config.write_text(json.dumps({"default_pack": name}))
+                    return "Done."
+
+                with patch("peonping_manager.app.load_registry", return_value=([{"name": "new"}], "ok")), \
+                     patch("peonping_manager.app.manage_pack", side_effect=manage):
+                    try:
+                        async with app.run_test() as pilot:
+                            await app.workers.wait_for_complete()
+                            app.action_install_pack("new")
+                            for _ in range(100):
+                                if started.is_set():
+                                    break
+                                await pilot.pause(0.01)
+                            self.assertTrue(started.is_set())
+                            app.action_activate_pack("new")
+                            app.action_activate_pack("new")
+                            self.assertEqual(list(app.pending), [("use", "new")])
+                            release.set()
+                            for _ in range(100):
+                                if not app.busy:
+                                    break
+                                await pilot.pause(0.02)
+                            self.assertFalse(app.busy)
+                            self.assertEqual(calls, ["install"] if fail else ["install", "use"])
+                    finally:
+                        release.set()
+
+    async def test_activation_can_queue_current_active_pack_after_another(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            for name in ("base", "other"):
+                directory = data / "packs" / name
+                directory.mkdir(parents=True)
+                (directory / "openpeon.json").write_text('{"categories": {}}')
+            config = data / "config.json"
+            config.write_text('{"default_pack":"base"}')
+            app = PeonPingApp(data, config, "/usr/bin/peon")
+            started, release = threading.Event(), threading.Event()
+            calls = []
+
+            def activate(action, name, **kwargs):
+                calls.append(name)
+                if name == "other":
+                    started.set()
+                    release.wait(5)
+                config.write_text(json.dumps({"default_pack": name}))
+                return "Activated."
+
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")), \
+                 patch("peonping_manager.app.manage_pack", side_effect=activate):
+                try:
+                    async with app.run_test() as pilot:
+                        await app.workers.wait_for_complete()
+                        app.action_activate_pack("other")
+                        for _ in range(100):
+                            if started.is_set():
+                                break
+                            await pilot.pause(0.01)
+                        self.assertTrue(started.is_set())
+                        app.action_activate_pack("base")
+                        self.assertEqual(list(app.pending), [("use", "base")])
+                        release.set()
+                        for _ in range(100):
+                            if not app.busy:
+                                break
+                            await pilot.pause(0.02)
+                        self.assertFalse(app.busy)
+                        self.assertEqual(calls, ["other", "base"])
+                finally:
+                    release.set()
+
     async def test_queued_operations_finish_while_confirmation_is_open(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
@@ -887,6 +1052,8 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     table = app.query_one("#packs", DataTable)
                     table.focus()
                     table.move_cursor(row=1)
+                    self.assertEqual(table.get_cell_at((0, 0)).style, "bold yellow")
+                    self.assertEqual(table.get_cell_at((1, 0)).style, "green")
                     with patch.object(table, "clear", wraps=table.clear) as clear:
                         await pilot.press("enter")
                         await app.workers.wait_for_complete()
@@ -894,6 +1061,9 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                         clear.assert_not_called()
                     self.assertNotIn("active", table.get_cell_at((0, 3)).plain)
                     self.assertIn("active", table.get_cell_at((1, 3)).plain)
+                    self.assertEqual(table.get_cell_at((0, 0)).style, "green")
+                    self.assertEqual(table.get_cell_at((1, 0)).style, "bold yellow")
+                    self.assertEqual(table.get_cell_at((1, 3)).style, "bold yellow")
                     self.assertIn("Active: other", str(app.query_one("#active-pack").render()))
 
     async def test_active_line_warns_about_ide_rules(self):
@@ -982,8 +1152,9 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
 
                     app.pending.append(("install", "new"))
                     await right_click("new")
-                    for action in ("install", "uninstall", "activate"):
-                        self.assertTrue(app.screen.query_one(f"#menu-{action}").disabled)
+                    self.assertTrue(app.screen.query_one("#menu-install").disabled)
+                    self.assertFalse(app.screen.query_one("#menu-uninstall").disabled)
+                    self.assertFalse(app.screen.query_one("#menu-activate").disabled)
                     await pilot.press("escape")
                     app.pending.clear()
 
@@ -1002,6 +1173,67 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     await pilot.click("#menu-activate")
                     await pilot.pause()
                     start.assert_called_once_with("use", "other")
+
+    async def test_menu_queues_followup_during_install(self):
+        for action in ("activate", "uninstall"):
+            for fail in (False, True):
+                with self.subTest(action=action, fail=fail), tempfile.TemporaryDirectory() as tmp:
+                    data = Path(tmp)
+                    (data / "packs").mkdir()
+                    config = data / "config.json"
+                    config.write_text('{"default_pack":"base"}')
+                    app = PeonPingApp(data, config, "/usr/bin/peon")
+                    started, release = threading.Event(), threading.Event()
+                    calls = []
+
+                    def manage(operation, name, **kwargs):
+                        calls.append(operation)
+                        if operation == "install":
+                            started.set()
+                            release.wait(5)
+                            if fail:
+                                raise ValueError("Install failed")
+                            directory = data / "packs" / name
+                            directory.mkdir()
+                            (directory / "openpeon.json").write_text('{"categories": {}}')
+                        return "Done."
+
+                    with patch("peonping_manager.app.load_registry",
+                               return_value=([{"name": "new"}], "ok")), \
+                         patch("peonping_manager.app.manage_pack", side_effect=manage):
+                        try:
+                            async with app.run_test() as pilot:
+                                await app.workers.wait_for_complete()
+                                app.action_install_pack("new")
+                                for _ in range(100):
+                                    if started.is_set():
+                                        break
+                                    await pilot.pause(0.01)
+                                self.assertTrue(started.is_set())
+                                app.show_pack_menu("new", 1, 1)
+                                await pilot.pause()
+                                await pilot.click(f"#menu-{action}")
+                                await pilot.pause()
+                                if action == "uninstall":
+                                    self.assertEqual(type(app.screen).__name__, "ConfirmRemoval")
+                                    await pilot.press("right", "enter")
+                                await pilot.pause()
+                                followup = "use" if action == "activate" else "remove"
+                                self.assertEqual(list(app.pending), [(followup, "new")])
+                                app.show_pack_menu("new", 1, 1)
+                                await pilot.pause()
+                                self.assertTrue(app.screen.query_one("#menu-activate").disabled)
+                                self.assertTrue(app.screen.query_one("#menu-uninstall").disabled)
+                                await pilot.press("escape")
+                                release.set()
+                                for _ in range(100):
+                                    if not app.busy:
+                                        break
+                                    await pilot.pause(0.02)
+                                self.assertFalse(app.busy)
+                                self.assertEqual(calls, ["install"] if fail else ["install", followup])
+                        finally:
+                            release.set()
 
     async def test_double_click_available_pack_only_installs(self):
         with tempfile.TemporaryDirectory() as tmp:

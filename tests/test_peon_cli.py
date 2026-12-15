@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from peonping_manager.peon_cli import manage_pack
+from peonping_manager.peon_cli import manage_pack, set_volume
 
 
 class ManageTests(unittest.TestCase):
@@ -28,6 +28,34 @@ class ManageTests(unittest.TestCase):
             "categories": {"task.complete": {"sounds": [{"file": "sounds/a.wav"}]}}}))
         if not missing:
             (root / "sounds/a.wav").write_bytes(b"audio")
+
+    def test_volume_uses_cli_and_verifies_effective_config(self):
+        args = {key: value for key, value in self.args.items() if key != "registry_names"}
+        def run(command, **kwargs):
+            self.assertEqual(command, ["/usr/bin/peon", "volume", "0.55"])
+            self.assertEqual(kwargs["env"]["CLAUDE_PEON_DIR"], str(self.data))
+            self.config.write_text('{"default_pack":"base","volume":0.55}')
+            return subprocess.CompletedProcess(command, 0, "", "")
+        with patch("peonping_manager.peon_cli.subprocess.run", side_effect=run):
+            self.assertEqual(set_volume(0.55, **args)["volume"], 0.55)
+        with patch("peonping_manager.peon_cli.subprocess.run",
+                   return_value=subprocess.CompletedProcess([], 0, "", "")):
+            with self.assertRaisesRegex(ValueError, "not confirmed"):
+                set_volume(0.6, **args)
+
+    def test_volume_refuses_unreadable_or_changed_config(self):
+        args = {key: value for key, value in self.args.items() if key != "registry_names"}
+        self.config.write_text("invalid")
+        with patch("peonping_manager.peon_cli.subprocess.run") as run:
+            with self.assertRaisesRegex(ValueError, "Cannot read"):
+                set_volume(0.5, **args)
+            self.config.write_text("{}")
+            project = self.data / ".claude/hooks/peon-ping/config.json"
+            project.parent.mkdir(parents=True)
+            project.write_text("{}")
+            with self.assertRaisesRegex(ValueError, "configuration changed"):
+                set_volume(0.5, **args)
+            run.assert_not_called()
 
     def test_install_verifies_success_and_arguments(self):
         def run(*args, **kwargs):

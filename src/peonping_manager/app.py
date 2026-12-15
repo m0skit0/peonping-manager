@@ -1,18 +1,19 @@
 """Initial read-only pack browser."""
 
 import os
+import math
 from collections import deque
 from http.client import HTTPException
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from rich.text import Text
-from textual.app import App, ComposeResult
+from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import Binding
 from textual.command import CommandInput, CommandPalette
 from textual.containers import Horizontal, Vertical
 from textual.coordinate import Coordinate
-from textual.events import Click, Key
+from textual.events import Click, Key, MouseDown, MouseMove, MouseUp
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Header, Input, OptionList, Select, Static
 from textual import work
@@ -20,7 +21,7 @@ from textual import work
 from .catalog import load_registry, load_remote_sounds, manifest_source, merge
 from .local import inventory
 from .models import normalize_tags
-from .peon_cli import manage_pack
+from .peon_cli import manage_pack, set_volume
 
 
 class PackSearch(Input):
@@ -154,10 +155,11 @@ class PackContextMenu(ModalScreen[str | None]):
     """
     BINDINGS = [Binding("escape", "cancel", "Cancel", show=False)]
 
-    def __init__(self, pack, pending: bool, x: int, y: int):
+    def __init__(self, pack, pending: bool, installing: bool, x: int, y: int):
         super().__init__()
         self.pack = pack
         self.pending = pending
+        self.installing = installing
         self.x = x
         self.y = y
 
@@ -165,9 +167,10 @@ class PackContextMenu(ModalScreen[str | None]):
         with Vertical(id="pack-menu"):
             yield Button("Install", id="menu-install", disabled=self.pending or self.pack.installed)
             yield Button("Uninstall", id="menu-uninstall",
-                         disabled=self.pending or not self.pack.installed or self.pack.default)
+                         disabled=(self.pending and not self.installing)
+                         or (not self.pack.installed and not self.installing) or self.pack.default)
             yield Button("Activate", id="menu-activate",
-                         disabled=self.pending or self.pack.default
+                         disabled=(self.pending and not self.installing) or self.pack.default
                          or (not self.pack.installed and not self.pack.registry))
 
     def on_mount(self) -> None:
@@ -298,6 +301,132 @@ class ConfirmInstallAndActivate(ModalScreen[bool]):
         self.query_one("#install-confirm", Button).focus()
 
 
+class HelpScreen(ModalScreen[None]):
+    """Keyboard and mouse controls for the pack browser."""
+
+    CSS = """
+    HelpScreen { align: center middle; }
+    #help-box { width: 60; max-width: 100%; height: auto; max-height: 100%;
+                padding: 1 2; background: $surface; border: solid $primary; overflow-y: auto; }
+    """
+    BINDINGS = [Binding("escape", "dismiss", "Close", show=False)]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="help-box"):
+            yield Static(
+                "Keyboard and mouse shortcuts\n\n"
+                "/  Search packs\n"
+                "c  Clear tag filter\n"
+                "i  Install selected pack\n"
+                "u  Uninstall selected pack\n"
+                "a / Enter  Activate selected pack\n"
+                "r  Refresh inventory\n"
+                "? / F1  Show help\n"
+                "Ctrl+Q  Quit\n\n"
+                "Open Global volume from the main menu to adjust volume.\n"
+                "Right-click a pack for its action menu.\n"
+                "Double-click an installed pack to activate it, or an available pack to install it.\n"
+                "Escape closes this help.",
+                id="help-text", markup=False,
+            )
+            yield Button("Close", id="help-close")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss()
+
+
+class VolumeSlider(Static):
+    """A keyboard- and mouse-operated volume control."""
+
+    can_focus = True
+    BINDINGS = [
+        Binding("left,down", "adjust(-5)", "Decrease", show=False),
+        Binding("right,up", "adjust(5)", "Increase", show=False),
+        Binding("home", "set_value(0)", "Minimum", show=False),
+        Binding("end", "set_value(100)", "Maximum", show=False),
+    ]
+
+    def __init__(self, value: int):
+        super().__init__(id="volume-slider")
+        self.value = value
+        self.dragging = False
+
+    def on_mount(self) -> None:
+        self._render_value()
+
+    def _render_value(self) -> None:
+        position = round(self.value / 5)
+        self.update("─" * position + "●" + "─" * (20 - position) + f"  {self.value}%")
+
+    def action_set_value(self, value: int) -> None:
+        self.value = max(0, min(100, value))
+        self._render_value()
+
+    def action_adjust(self, delta: int) -> None:
+        self.action_set_value(self.value + delta)
+
+    def on_mouse_down(self, event: MouseDown) -> None:
+        if event.button != 1:
+            return
+        self.focus()
+        self.dragging = True
+        self.capture_mouse()
+        self.action_set_value(max(0, min(20, event.x)) * 5)
+        event.stop()
+
+    def on_mouse_move(self, event: MouseMove) -> None:
+        if self.dragging:
+            self.action_set_value(max(0, min(20, event.x)) * 5)
+            event.stop()
+
+    def on_mouse_up(self, event: MouseUp) -> None:
+        if self.dragging and event.button == 1:
+            self.action_set_value(max(0, min(20, event.x)) * 5)
+            self.dragging = False
+            self.release_mouse()
+            event.stop()
+
+    def on_click(self, event: Click) -> None:
+        event.stop()
+
+
+class VolumeScreen(ModalScreen[int | None]):
+    CSS = """
+    VolumeScreen { align: center middle; }
+    #volume-box { width: 60; max-width: 100%; height: auto; padding: 1 2;
+                  background: $surface; border: solid $primary; }
+    #volume-slider { width: 30; height: 1; margin: 1 0; }
+    #volume-slider:focus { background: $primary; }
+    #volume-buttons { height: 3; }
+    """
+    BINDINGS = [Binding("escape", "cancel", "Cancel", show=False)]
+
+    def __init__(self, value: int, config: Path, scope: str):
+        super().__init__()
+        self.value, self.config_path, self.scope = value, config, scope
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="volume-box"):
+            yield Static(f"Global volume (all packs)\nConfig ({self.scope}): {self.config_path}\n"
+                         "Click or drag the slider, or use left/right arrows (5%); Home/End set the limits.",
+                         markup=False)
+            yield VolumeSlider(self.value)
+            with Horizontal(id="volume-buttons"):
+                yield Button("Cancel", id="volume-cancel")
+                yield Button("Apply", id="volume-apply", variant="primary")
+
+    def on_mount(self) -> None:
+        self.query_one(VolumeSlider).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "volume-apply":
+            self.app._change_volume(self.query_one(VolumeSlider).value)
+        self.dismiss(None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
 class CommandMenu(CommandPalette):
     """The standard command palette, without its search field."""
 
@@ -324,6 +453,7 @@ class PeonPingApp(App):
         Binding("i", "install_pack", "Install"),
         Binding("u", "uninstall_pack", "Uninstall"),
         Binding("a", "activate_pack", "Activate"),
+        Binding("question_mark,f1", "help", "Help"),
         Binding("ctrl+q", "confirm_quit", "Quit", priority=True),
     ]
     CSS = """
@@ -377,9 +507,26 @@ class PeonPingApp(App):
             if command.title == "Quit the application":
                 command = command._replace(callback=self.action_confirm_quit)
             yield command
+        yield SystemCommand("Help", "Show keyboard and mouse shortcuts", self.action_help)
+        yield SystemCommand("Global volume", "Adjust volume for all packs", self.action_volume)
 
     def action_show_help_panel(self) -> None:
         """Do not open Textual's built-in help panel."""
+
+    def action_help(self) -> None:
+        if not isinstance(self.screen, HelpScreen):
+            self.push_screen(HelpScreen())
+
+    def action_volume(self) -> None:
+        value = self._volume()
+        if self.busy or value is None:
+            self._set_status("Global volume is unavailable while an operation is running."
+                             if self.busy else "Global volume in the configuration is invalid.",
+                             severity="warning")
+            return
+        project = self.cwd / ".claude/hooks/peon-ping/config.json"
+        scope = "project-local" if os.path.abspath(self.config_path) == os.path.abspath(project) else "global"
+        self.push_screen(VolumeScreen(value, self.config_path, scope))
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -400,8 +547,7 @@ class PeonPingApp(App):
         except PackageNotFoundError:
             app_version = "unknown"
         with Horizontal(id="footer"):
-            yield Static(" / Search   c Clear tag   i Install   u Uninstall   a/Enter Activate   r Refresh   Ctrl+Q Quit",
-                         id="commands", markup=False)
+            yield Static("", id="commands", markup=False)
             yield Static(f"v{app_version}", id="version", markup=False)
 
     def on_mount(self) -> None:
@@ -489,7 +635,7 @@ class PeonPingApp(App):
             flags.append("running")
         elif any(name == pack.name for _, name in self.pending):
             flags.append("queued")
-        style = "green" if pack.installed else "cyan"
+        style = "bold yellow" if pack.default else "green" if pack.installed else "cyan"
         return (Text(pack.name, style=style), pack.language or "-",
                 str(pack.sound_count if pack.sound_count is not None else "-"),
                 Text(", ".join(flags) or "available", style=style))
@@ -640,6 +786,44 @@ class PeonPingApp(App):
         self.main_screen.query_one("#active-pack", Static).update(
             f"Active: {name}{suffix}\nConfig ({scope}): {self.config_path}")
 
+    def _volume(self) -> int | None:
+        value = self.config.get("volume", 0.5)
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or not 0 <= value <= 1):
+            return None
+        return round(value * 100)
+
+    def _change_volume(self, target: int) -> None:
+        value = self._volume()
+        if self.busy or value is None:
+            return
+        if target == value:
+            return
+        self.busy = True
+        self.current_operation = ("volume", "")
+        self.inventory_generation += 1
+        self._set_volume(target)
+
+    @work(thread=True, group="operations")
+    def _set_volume(self, target: int) -> None:
+        try:
+            config = set_volume(target / 100, data=self.data, config=self.config_path,
+                                executable=self.executable, cwd=self.cwd)
+        except (OSError, ValueError) as exc:
+            self.call_from_thread(self._finish_volume, None, str(exc))
+        else:
+            self.call_from_thread(self._finish_volume, config, f"Volume set to {target}%.")
+
+    def _finish_volume(self, config, message: str) -> None:
+        self.current_operation = None
+        if config is not None:
+            self.config = config
+            self._update_active_pack()
+        self.busy = False
+        self._set_status(message, severity="information" if config is not None else "error")
+        if self.pending:
+            self._run_next()
+
     def action_search(self) -> None:
         self.main_screen.query_one("#search", Input).focus()
 
@@ -669,7 +853,8 @@ class PeonPingApp(App):
             if action:
                 getattr(self, f"action_{action}_pack")(name)
 
-        self.push_screen(PackContextMenu(pack, self._is_pending(name), x, y), execute)
+        self.push_screen(PackContextMenu(pack, self._is_pending(name),
+                                         self._can_follow_install(name), x, y), execute)
 
     def _pack_for_action(self, name: str | None):
         if name is None:
@@ -693,24 +878,47 @@ class PeonPingApp(App):
         pack = self._pack_for_action(name)
         if not pack:
             return
-        if self._is_pending(pack.name):
+        if self._is_pending(pack.name) and not self._can_follow_install(pack.name):
             self._set_status(f"{pack.name} already has a queued or running operation.")
-        elif not pack.installed:
+        elif not pack.installed and not self._can_follow_install(pack.name):
             self._set_status(f"{pack.name} is not installed.")
         elif pack.default:
             message = "Cannot uninstall the active pack. Switch to another active pack first."
             self._set_status(message, severity="warning")
         else:
             self.push_screen(ConfirmRemoval(pack.name),
-                             lambda confirmed: self._start_operation("remove", pack.name)
+                             lambda confirmed: self._queue_removal(pack.name)
                              if confirmed else self._set_status("Uninstall cancelled."))
+
+    def _queue_removal(self, name: str) -> None:
+        pack = self._pack_for_action(name)
+        if not pack:
+            return
+        if pack.default:
+            self._set_status("Cannot uninstall the active pack. Switch to another active pack first.",
+                             severity="warning")
+        elif self._can_follow_install(name):
+            self.pending.append(("remove", name))
+            self._update_pack_row(name)
+            self._set_status(f"Queued uninstall for {name}.")
+        elif self._is_pending(name):
+            self._set_status(f"{name} already has a queued or running operation.")
+        elif not pack.installed:
+            self._set_status(f"{name} is not installed.")
+        else:
+            self._start_operation("remove", name)
 
     def action_activate_pack(self, name: str | None = None) -> None:
         pack = self._pack_for_action(name)
         if not pack:
             return
         if self._is_pending(pack.name):
-            self._set_status(f"{pack.name} already has a queued or running operation.")
+            if self._can_follow_install(pack.name):
+                self.pending.append(("use", pack.name))
+                self._update_pack_row(pack.name)
+                self._set_status(f"Queued activation for {pack.name}.")
+            else:
+                self._set_status(f"{pack.name} already has a queued or running operation.")
         elif not pack.installed:
             if not pack.registry:
                 self._set_status(f"{pack.name} is not available in the registry.")
@@ -718,7 +926,9 @@ class PeonPingApp(App):
             self.push_screen(ConfirmInstallAndActivate(pack.name),
                              lambda confirmed: self._start_operation("install-and-use", pack.name)
                              if confirmed else self._set_status("Installation cancelled."))
-        elif pack.default:
+        elif pack.default and not any(action in ("use", "install-and-use")
+                                      for action, _ in ([self.current_operation]
+                                                        if self.current_operation else []) + list(self.pending)):
             self._set_status(f"{pack.name} is already active.")
         else:
             self._start_operation("use", pack.name)
@@ -738,6 +948,11 @@ class PeonPingApp(App):
         return ((self.current_operation is not None and self.current_operation[1] == name)
                 or any(queued_name == name for _, queued_name in self.pending))
 
+    def _can_follow_install(self, name: str) -> bool:
+        operations = ([self.current_operation] if self.current_operation else []) + list(self.pending)
+        actions = [action for action, pack_name in operations if pack_name == name]
+        return actions == ["install"]
+
     def _run_next(self) -> None:
         if not self.pending:
             self.busy = False
@@ -754,6 +969,7 @@ class PeonPingApp(App):
 
     @work(thread=True, group="operations")
     def _run_operation(self, action: str, name: str, registry_names: set[str]) -> None:
+        success = True
         try:
             options = dict(data=self.data, config=self.config_path, executable=self.executable,
                            cwd=self.cwd, registry_names=registry_names)
@@ -766,16 +982,22 @@ class PeonPingApp(App):
             else:
                 message = manage_pack(action, name, **options, confirmed=action == "remove")
         except (OSError, ValueError) as exc:
+            success = False
             message = str(exc)
         try:
             local, config, warnings = inventory(self.data, self.config_path)
             self.call_from_thread(self._finish_operation, name, merge(self.registry, local), config,
-                                  "; ".join([message, *warnings]))
+                                  "; ".join([message, *warnings]), success)
         except (OSError, ValueError) as exc:
             self.call_from_thread(self._finish_operation, name, None, None,
-                                  f"{message} Could not refresh inventory: {exc}")
+                                  f"{message} Could not refresh inventory: {exc}", success)
 
-    def _finish_operation(self, name: str, packs, config, message: str) -> None:
+    def _finish_operation(self, name: str, packs, config, message: str, success: bool = True) -> None:
+        if not success and self.current_operation == ("install", name):
+            for action, label in (("use", "activation"), ("remove", "uninstall")):
+                if (action, name) in self.pending:
+                    self.pending.remove((action, name))
+                    message += f" Queued {label} for {name} was cancelled."
         self.current_operation = None
         previous_active = {p.name for p in self.packs if p.default}
         if packs is not None:
