@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - Support dragging the global volume slider.
 - Add a Global volume slider to the main menu.
