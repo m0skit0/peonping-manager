@@ -10,7 +10,7 @@ from pathlib import Path
 from rich.text import Text
 from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import Binding
-from textual.command import CommandInput, CommandPalette
+from textual.command import CommandInput, CommandPalette, SimpleProvider
 from textual.containers import Horizontal, Vertical
 from textual.coordinate import Coordinate
 from textual.events import Click, Key, MouseDown, MouseMove, MouseUp
@@ -19,9 +19,9 @@ from textual.widgets import Button, DataTable, Header, Input, OptionList, Select
 from textual import work
 
 from .catalog import load_registry, load_remote_sounds, manifest_source, merge
-from .local import inventory
+from .local import inventory, is_paused
 from .models import normalize_tags
-from .peon_cli import manage_pack, set_volume
+from .peon_cli import manage_pack, set_volume, toggle_pause
 
 
 class PackSearch(Input):
@@ -476,7 +476,7 @@ class PeonPingApp(App):
         text-style: bold;
     }
     #footer { height: 1; background: $primary; color: $text; }
-    #commands { width: 1fr; }
+    #peon-status { width: 1fr; padding: 0 1; }
     #version { width: auto; padding: 0 1; }
     ToastRack { scrollbar-size-vertical: 0; }
     """
@@ -509,6 +509,7 @@ class PeonPingApp(App):
             yield command
         yield SystemCommand("Help", "Show keyboard and mouse shortcuts", self.action_help)
         yield SystemCommand("Global volume", "Adjust volume for all packs", self.action_volume)
+        yield SystemCommand("Toggle Peon Ping", "Pause or resume Peon Ping", self.action_toggle_peon)
 
     def action_show_help_panel(self) -> None:
         """Do not open Textual's built-in help panel."""
@@ -547,7 +548,7 @@ class PeonPingApp(App):
         except PackageNotFoundError:
             app_version = "unknown"
         with Horizontal(id="footer"):
-            yield Static("", id="commands", markup=False)
+            yield Static("…", id="peon-status", markup=False)
             yield Static(f"v{app_version}", id="version", markup=False)
 
     def on_mount(self) -> None:
@@ -579,6 +580,7 @@ class PeonPingApp(App):
     def _begin_inventory_refresh(self) -> int | None:
         if self.busy:
             return None
+        self._update_peon_status()
         self.inventory_generation += 1
         return self.inventory_generation
 
@@ -786,6 +788,40 @@ class PeonPingApp(App):
         self.main_screen.query_one("#active-pack", Static).update(
             f"Active: {name}{suffix}\nConfig ({scope}): {self.config_path}")
 
+    def _update_peon_status(self) -> None:
+        try:
+            status = "Paused" if is_paused(self.data) else "Active"
+        except OSError:
+            status = "Unknown"
+        self.main_screen.query_one("#peon-status", Static).update(status)
+
+    def action_toggle_peon(self) -> None:
+        if self.busy:
+            self._set_status("Peon Ping cannot be toggled while an operation is running.",
+                             severity="warning")
+            return
+        self.busy = True
+        self.current_operation = ("toggle Peon Ping", "")
+        self._toggle_peon()
+
+    @work(thread=True, group="operations")
+    def _toggle_peon(self) -> None:
+        try:
+            paused = toggle_pause(data=self.data, executable=self.executable, cwd=self.cwd)
+        except (OSError, ValueError) as exc:
+            self.call_from_thread(self._finish_toggle_peon, str(exc), "error")
+        else:
+            message = "Peon Ping paused." if paused else "Peon Ping resumed."
+            self.call_from_thread(self._finish_toggle_peon, message, "information")
+
+    def _finish_toggle_peon(self, message: str, severity: str) -> None:
+        self.current_operation = None
+        self.busy = False
+        self._update_peon_status()
+        self._set_status(message, severity=severity)
+        if self.pending:
+            self._run_next()
+
     def _volume(self) -> int | None:
         value = self.config.get("volume", 0.5)
         if (isinstance(value, bool) or not isinstance(value, (int, float))
@@ -834,7 +870,13 @@ class PeonPingApp(App):
 
     def action_command_palette(self) -> None:
         if self.use_command_palette and not CommandPalette.is_open(self):
-            self.push_screen(CommandMenu(id="--command-palette"))
+            commands = sorted(self.get_system_commands(self.screen),
+                              key=lambda command: (command.title == "Quit the application", command.title))
+            provider = SimpleProvider(self.screen, [
+                (command.title, command.callback, command.help)
+                for command in commands if command.discover
+            ])
+            self.push_screen(CommandMenu(providers=[provider], id="--command-palette"))
 
     def _selected_pack(self):
         table = self.main_screen.query_one("#packs", DataTable)

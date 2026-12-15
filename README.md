@@ -62,6 +62,8 @@ Open Help from the main menu, press `F1`, or press `?` outside a text field to s
 
 Choose **Global volume** from the main menu to adjust volume for all packs. Click or drag the slider, or use the arrow keys, then choose Apply. When a project-local configuration is active, its volume is changed instead of the installation-wide configuration.
 
+Choose **Toggle Peon Ping** from the main menu to pause or resume Peon Ping for the installation. The bottom bar shows whether Peon Ping is active or paused. Press `r` to refresh it after a change made outside the manager.
+
 Right-click a pack to open its install, uninstall, and activate context menu. Unavailable actions are disabled; Escape closes the menu.
 
 The pack filter searches names, descriptions, and tags. Language filtering matches codes such as `en`, including regional variants such as `en-US`; packs without language metadata are excluded while the filter is set.

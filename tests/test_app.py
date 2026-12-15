@@ -44,6 +44,46 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(widget.region.right, app.screen.region.right)
                     self.assertEqual(widget.region.bottom, app.screen.region.bottom)
 
+    async def test_main_menu_toggles_peon_and_updates_footer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "packs").mkdir()
+            config = data / "config.json"
+            config.write_text("{}")
+            paused = data / ".paused"
+            paused.touch()
+            peon = data / "peon"
+            peon.write_text(
+                '#!/bin/sh\n'
+                'case "$1" in\n'
+                '  pause) touch "$CLAUDE_PEON_DIR/.paused" ;;\n'
+                '  resume) rm "$CLAUDE_PEON_DIR/.paused" ;;\n'
+                '  *) exit 1 ;;\n'
+                'esac\n'
+            )
+            peon.chmod(0o700)
+            app = PeonPingApp(data, config, str(peon))
+            with patch("peonping_manager.app.load_registry", return_value=([], "ok")):
+                async with app.run_test() as pilot:
+                    await app.workers.wait_for_complete()
+                    footer = app.query_one("#peon-status")
+                    self.assertEqual(footer.renderable, "Paused")
+                    for target, label in ((False, "Active"), (True, "Paused")):
+                        await pilot.press("ctrl+p")
+                        await pilot.pause()
+                        menu = app.screen.query_one("CommandList", OptionList)
+                        self.assertIn("Toggle Peon Ping", str(menu.get_option_at_index(3).prompt))
+                        self.assertIn("Quit the application", str(menu.get_option_at_index(4).prompt))
+                        await pilot.press("down", "down", "down", "enter")
+                        await app.workers.wait_for_complete()
+                        self.assertEqual(paused.is_file(), target)
+                        self.assertEqual(footer.renderable, label)
+                    paused.unlink()
+                    app.query_one("#packs", DataTable).focus()
+                    await pilot.press("r")
+                    await app.workers.wait_for_complete()
+                    self.assertEqual(footer.renderable, "Active")
+
     async def test_global_volume_slider_updates_and_respects_bounds(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
@@ -108,7 +148,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(type(app.screen).__name__, "HelpScreen")
                     await pilot.press("escape")
                     self.assertEqual(app.screen, app.main_screen)
-                    self.assertNotIn("Install", str(app.query_one("#commands").render()))
+                    self.assertNotIn("Install", str(app.query_one("#peon-status").render()))
                     commands = list(app.get_system_commands(app.main_screen))
                     help_command = next(command for command in commands if command.title == "Help")
                     help_command.callback()

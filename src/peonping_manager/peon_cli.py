@@ -1,4 +1,4 @@
-"""Safe pack mutations delegated to the Peon Ping CLI."""
+"""Changes delegated to the Peon Ping CLI."""
 
 import os
 import math
@@ -6,7 +6,30 @@ import subprocess
 from pathlib import Path
 
 from .catalog import SAFE_NAME
-from .local import inventory, read_json
+from .local import inventory, is_paused, read_json
+
+
+def toggle_pause(*, data: Path, executable: str, cwd: Path) -> bool:
+    """Toggle the installation-wide pause state and return the verified state."""
+    data = data.resolve()
+    if not (data / "packs").is_dir():
+        raise ValueError(f"No Peon Ping packs directory found at {data / 'packs'}.")
+    target_paused = not is_paused(data)
+    command = "pause" if target_paused else "resume"
+    env = os.environ.copy()
+    env["CLAUDE_PEON_DIR"] = str(data)
+    env["NO_COLOR"] = "1"
+    try:
+        result = subprocess.run([executable, command], text=True, capture_output=True,
+                                cwd=cwd, env=env, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"Peon Ping {command} failed or timed out: {exc}") from exc
+    if result.returncode:
+        detail = (result.stderr or result.stdout).strip()
+        raise ValueError(f"Peon Ping {command} failed: {detail or f'exit {result.returncode}'}")
+    if is_paused(data) != target_paused:
+        raise ValueError(f"Peon Ping {command} was not confirmed.")
+    return target_paused
 
 
 def set_volume(volume: float, *, data: Path, config: Path, executable: str, cwd: Path) -> dict:

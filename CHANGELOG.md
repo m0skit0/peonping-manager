@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add a main-menu command to pause or resume Peon Ping and show its status in the bottom bar.
+
 ## 0.4.0
 
 - Support dragging the global volume slider.

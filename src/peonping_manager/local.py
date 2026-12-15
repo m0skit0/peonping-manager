@@ -36,6 +36,10 @@ def discover(peon_dir: Path | None = None, *, cwd: Path | None = None,
     return data, config, executable
 
 
+def is_paused(data: Path) -> bool:
+    return (data / ".paused").is_file()
+
+
 def read_json(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
